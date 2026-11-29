@@ -4,6 +4,15 @@ export function createReliabilityTrace({send,version,now=()=>Date.now(),uuid=()=
   const numbers=new Set(["attempt","tabId","chatTabId","groupId","durationMs","monoMs","atMs","bytes","statementCount","rowsAffected","httpStatus","queueDepth","requestBytes","resultBytes","textBytes","structuredBytes","duplicateBytes","relayBytes","promptBytes"]);
   let instance=null,timer=null,due=Infinity,flushing=false,dropped=0,bytes=0,retryAfter=0;
   let pending=[];
+  const routine=new Map();
+  const routineTools=new Set(["__plan_scan","__plan_peek"]);
+  function flushRoutine(){
+    const at=now();
+    for(const [key,item] of routine){
+      routine.delete(key);
+      add("SCHEDULER_POLL_AGGREGATE",{tool:item.tool,stage:item.event,rowsAffected:item.count,atMs:at});
+    }
+  }
   const prune=()=>{const cutoff=now()-3600000;while(pending.length&&pending[0].created<cutoff){bytes-=pending.shift().size;dropped++;}};
   function plan(delay=30000){const target=Math.max(now()+delay,retryAfter);if(timer!==null&&due<=target)return;if(timer!==null)cancel(timer);due=target;timer=schedule(()=>{timer=null;due=Infinity;void flush();},Math.max(0,target-now()));}
   function add(event,fields={}){
@@ -14,6 +23,15 @@ export function createReliabilityTrace({send,version,now=()=>Date.now(),uuid=()=
       for(const [k,v] of Object.entries(value)){
         if(allowed.has(k)&&typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,128}$/.test(v))clean[k]=v;
         else if(numbers.has(k)&&typeof v==="number"&&Number.isFinite(v))clean[k]=v;
+      }
+      // Only collapse routine successful private reads; keep every warning,
+      // retry, failure, transition and public MCP call with full detail.
+      if(routineTools.has(clean.tool)&&clean.level==="INFO"&&["AGENT_HTTP_REQUEST_SENT","EXTENSION_RESPONSE_RECEIVED"].includes(event)&&(clean.attempt??1)===1&&(clean.httpStatus??200)<400){
+        const key=clean.tool+":"+event;
+        const item=routine.get(key)||{tool:clean.tool,event,count:0};
+        item.count++;routine.set(key,item);
+        if(!flushing)plan(30000);
+        return;
       }
       const size=JSON.stringify(clean).length+1;
       if(size>4096)return;
@@ -32,6 +50,7 @@ export function createReliabilityTrace({send,version,now=()=>Date.now(),uuid=()=
     if(timer!==null){cancel(timer);timer=null;due=Infinity;}
     flushing=true;
     try{
+      flushRoutine();
       prune();
       // Keep requests below Agent's HTTP body limit. Yield after four batches.
       for(let i=0;i<4&&pending.length;i++){
@@ -45,7 +64,7 @@ export function createReliabilityTrace({send,version,now=()=>Date.now(),uuid=()=
         pending=pending.filter(item=>{if(!sent.has(item))return true;bytes-=item.size;return false;});
         dropped=Math.max(0,dropped-lost);
       }
-    }catch{retryAfter=now()+30000;}finally{flushing=false;if(pending.length)plan();}
+    }catch{retryAfter=now()+30000;}finally{flushing=false;if(pending.length||routine.size)plan();}
   }
   return {add,flush,status:()=>({queued:pending.length,dropped,bytes})};
 }

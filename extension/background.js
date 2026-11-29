@@ -3564,6 +3564,23 @@ function scheduleBackgroundTaskPoll(milliseconds) {
   backgroundTaskPollTimer = setTimeout(() => { backgroundTaskPollTimer = null; backgroundTaskPollDeadline = Infinity; void taskCompletionDelivery.tick(); }, milliseconds);
   void chrome.alarms.create("background-task-completions", { periodInMinutes: 0.5 });
 }
+// Map durable conversation identity independently of volatile Chrome IDs.
+// Cache only the SQLite lookup; every target resolution queries live tabs.
+const timerConversationCache=new Map();
+async function resolveTimerConversation(record,{force=false}={}){
+  let id=record.conversationId;
+  let sample=timerConversationCache.get(id);
+  if(force||!sample||Date.now()-sample.at>=30000){
+    const p=await callSharedMemory("__plan_peek",{chat_id:id});
+    sample={at:Date.now(),id:p.retired&&p.chat_id?p.chat_id:id};
+    timerConversationCache.delete(id);timerConversationCache.set(id,sample);
+    while(timerConversationCache.size>256)timerConversationCache.delete(timerConversationCache.keys().next().value);
+  }
+  id=sample.id;
+  const matches=(await chrome.tabs.query({url:"https://chatgpt.com/*"})).filter(t=>Number.isInteger(t.id)&&!t.pendingUrl&&planConversationId(t.url)===id);
+  if(matches.length!==1)return null;
+  return {tabId:matches[0].id,conversationId:id,chatPath:chatConversationPath(matches[0].url)};
+}
 const taskCompletionDelivery = createTaskCompletionDelivery({
   now: () => Date.now(), historyLimit: () => completedTaskHistoryLimit,
   load: async () => (await chrome.storage.local.get({ researchtubeBackgroundTaskRecordsV1: [] })).researchtubeBackgroundTaskRecordsV1,
@@ -3572,15 +3589,8 @@ const taskCompletionDelivery = createTaskCompletionDelivery({
   id:createAsyncTaskId,
   inspect:scheduledChatState,
   pending:scheduledPending,
-  resolveTarget:async record=>{
-    let id=record.conversationId;
-    // Follow the persistent agent mapping if this conversation was retired.
-    // If the Agent is offline, the exact original conversation is still safe.
-    try{const p=await callSharedMemory("__plan_peek",{chat_id:id});if(p.retired&&p.chat_id)id=p.chat_id;}catch{}
-    const matches=(await chrome.tabs.query({})).filter(t=>Number.isInteger(t.id)&&!t.pendingUrl&&planConversationId(t.url)===id);
-    if(matches.length!==1)return null;
-    return {tabId:matches[0].id,conversationId:id,chatPath:chatConversationPath(matches[0].url)};
-  },
+  resolveTarget:resolveTimerConversation,
+  decision:(record,code)=>reliabilityTrace.add("TIMER_SCHEDULER_DECISION",{tool:"timer",code,taskId:record.taskId,conversationId:record.conversationId,chatTabId:record.tabId,rowsAffected:record.fireCount,...(code==="TIMER_SEND_UNCERTAIN"?{level:"WARN"}:{})}),
   status: async (_kind, taskId) => customToolStatus(taskId)
 });
 function taskContextDefinitions(definitions) {
@@ -7954,9 +7964,15 @@ async function planTransition(chatId,version,action,fields={}) {
   return result.state==="committed";
 }
 const planDecisions=new Map();
+const planRetryAt=new Map();
 function planDecision(tabId,status,code=null,stage=null) {
   const key=status+":"+code+":"+stage;
   if(planDecisions.get(tabId)!==key){planDecisions.set(tabId,key);reliabilityTrace.add("PLAN_SCHEDULER_DECISION",{tabId,status,code,...(stage?{stage}:{})});}
+  // Only back off observation of busy/blocked states; every durable claim,
+  // dispatch, finish and rollover commit still uses fresh SQLite revisions.
+  const delay=status==="rollover"&&code!=="ROLLOVER_COMPLETE"?15000:
+    ["CHAT_GENERATING","CHAT_RESPONSE_BUSY","MCP_CALL_RUNNING","BROWSER_TASK_RUNNING","CHAT_LOADING","CHAT_COMPOSER_BUSY","PLAN_USER_DRAFT","PLAN_PAUSED","PLAN_SEND_UNCERTAIN"].includes(code)?9000:0;
+  if(delay)planRetryAt.set(tabId,Date.now()+delay);else planRetryAt.delete(tabId);
 }
 async function scheduledPending(tabId) {
   await Promise.all([ensureMediaToChatLoaded(),ensureLibraryStoreLoaded(),artifactTaskManager.ensure(),taskCompletionDelivery.ensure()]);
@@ -8130,6 +8146,7 @@ async function scheduledChatState(tabId) {
 // Browser-local recovery journal. The authoritative agent/queue mapping is
 // committed atomically in SQLite; this journal only tracks browser handoff.
 const ROLLOVER_PREFIX="researchtubePlanRollover:";
+const rolloverRecoveryRetryAt=new Map();
 function planProjectPath(url) {
   try {
     const u=new URL(url);
@@ -8444,20 +8461,24 @@ async function scheduledWatchdogTick() {
     const chats=new Map();
     const openTabs=await chrome.tabs.query({url:"https://chatgpt.com/*"});
     const openTabIds=new Set(openTabs.map(tab=>tab.id));
+    for(const id of planRetryAt.keys())if(!openTabIds.has(id))planRetryAt.delete(id);
+    for(const id of planDecisions.keys())if(!openTabIds.has(id))planDecisions.delete(id);
     for(const tab of openTabs) {
       const id=planConversationId(tab.url);
       if(!id||!Number.isInteger(tab.id))continue;
       chats.set(id,chats.has(id)?null:tab);
     }
-    const ids=[...chats].filter(([id,tab])=>tab&&!activePlanChats.has(id)).map(([id])=>id);
+    const ids=[...chats].filter(([id,tab])=>tab&&!activePlanChats.has(id)&&Date.now()>=(planRetryAt.get(tab.id)||0)).map(([id])=>id);
     const journals=await chrome.storage.local.get(null);
+    for(const id of rolloverRecoveryRetryAt.keys())if(!journals[ROLLOVER_PREFIX+id])rolloverRecoveryRetryAt.delete(id);
     const recovering=new Set(ids.filter(id=>journals[ROLLOVER_PREFIX+id]));
     const policy={rolloverKiB:normalizePlanRolloverKiB(journals.planRolloverKiB)};
     // Recover an acknowledged successor even if its original tab is closed.
     for(const [key,journal] of Object.entries(journals)){
       if(!key.startsWith(ROLLOVER_PREFIX)||!journal||!Number.isInteger(journal.oldTabId)||!Number.isInteger(journal.newTabId))continue;
       const id=key.slice(ROLLOVER_PREFIX.length);
-      if(id!==journal.chatId||chats.has(id)||activePlanChats.has(id))continue;
+      if(id!==journal.chatId||chats.has(id)||activePlanChats.has(id)||Date.now()<(rolloverRecoveryRetryAt.get(id)||0))continue;
+      rolloverRecoveryRetryAt.set(id,Date.now()+15000);
       // A journal with neither endpoint open requires no Agent polling.
       if(!openTabIds.has(journal.newTabId)&&!openTabs.some(t=>t.groupId===journal.groupId&&t.windowId===journal.windowId&&planConversationId(t.url)&&planProjectPath(t.url)===planProjectPath(journal.oldUrl)))continue;
       const old={id:journal.oldTabId,url:journal.oldUrl,groupId:journal.groupId,windowId:journal.windowId};

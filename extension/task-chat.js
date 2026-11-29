@@ -37,6 +37,12 @@ export function createTaskCompletionDelivery(host) {
   // own their task records and invoke completed directly.
   let records = [], loaded = false, loading = null, ticking = false, writing = Promise.resolve();
   const delivering=new Map();
+  const repeatDecisions=new Map(), repeatRetryAt=new Map();
+  function repeatDecision(record,code){
+    if(code!=="TIMER_SENT"&&repeatDecisions.get(record.taskId)===code)return;
+    repeatDecisions.set(record.taskId,code);
+    host.decision?.(record,code);
+  }
   const terminal = task => ["completed", "failed", "cancelled"].includes(task.status);
   const save = () => {
     const done = records.filter(terminal);
@@ -79,26 +85,36 @@ export function createTaskCompletionDelivery(host) {
     if(!record)return null;
     if(!cancel)return repeatingTimerSnapshot(record,host.now());
     const cancelled=record.status==="working";
-    if(cancelled){record.status="cancelled";record.cancelledAt=host.now();await save();}
+    if(cancelled){record.status="cancelled";record.cancelledAt=host.now();repeatRetryAt.delete(id);repeatDecision(record,"TIMER_CANCELLED");repeatDecisions.delete(id);await save();}
     return {task:repeatingTimerSnapshot(record,host.now()),cancelled};
   }
   function repeatMarker(record){return "ResearchTube timer "+record.taskId+" tick "+(record.fireCount+1);}
   async function tickRepeat(record){
-    if(record.status!=="working"||host.now()<record.nextDueAt)return;
+    if(record.status!=="working"||host.now()<record.nextDueAt||host.now()<(repeatRetryAt.get(record.taskId)||0))return;
+    const defer=(code,delay=3000)=>{repeatRetryAt.set(record.taskId,host.now()+delay);repeatDecision(record,code);};
     const target=await host.resolveTarget(record);
-    if(!target||record.status!=="working")return;
+    if(record.status!=="working")return;
+    if(!target)return defer("TIMER_TARGET_UNAVAILABLE",10000);
     if(record.conversationId!==target.conversationId||record.tabId!==target.tabId){
       record.conversationId=target.conversationId;record.tabId=target.tabId;await save();
     }
     const marker=repeatMarker(record);
     const live=await host.inspect(target.tabId);
     if(record.status!=="working")return;
-    const acknowledged=()=>{record.fireCount++;record.nextDueAt=host.now()+record.intervalMs;record.repeatPhase="waiting";};
+    const acknowledged=()=>{record.fireCount++;record.nextDueAt=host.now()+record.intervalMs;record.repeatPhase="waiting";repeatRetryAt.delete(record.taskId);repeatDecision(record,"TIMER_SENT");};
     // After a worker restart or an uncertain click, only positive evidence of
     // this exact user message can advance the sequence. Never blindly replay.
     if(live?.timerMarkers?.includes(marker)){acknowledged();await save();return;}
-    if(record.repeatPhase==="sending"||record.repeatPhase==="uncertain"){record.repeatPhase="uncertain";return;}
-    if(!live?.ready||live.draft||live.generating||await host.pending?.(target.tabId))return;
+    if(record.repeatPhase==="sending"||record.repeatPhase==="uncertain"){
+      if(record.repeatPhase!=="uncertain"){record.repeatPhase="uncertain";await save();}
+      return defer("TIMER_SEND_UNCERTAIN",10000);
+    }
+    if(!live?.ready||live.draft||live.generating||await host.pending?.(target.tabId))return defer("TIMER_CHAT_BUSY",3000);
+    // Refresh authoritative mapping only at the send boundary. The host's
+    // ordinary lookup can reuse a short-lived mapping while waiting.
+    const verified=await host.resolveTarget(record,{force:true});
+    if(!verified||verified.tabId!==target.tabId||verified.conversationId!==target.conversationId)return defer("TIMER_TARGET_CHANGED");
+    if(record.status!=="working")return;
     record.repeatPhase="sending";await save();
     if(record.status!=="working")return;
     const guard=async()=>{
@@ -108,13 +124,14 @@ export function createTaskCompletionDelivery(host) {
     };
     delivering.set(record.taskId,target.tabId);
     try{
-      const result=await host.send(target.tabId,{completionText:marker+" completed. Continue the ongoing authorized task using its saved memory. This repeating timer will notify again automatically; do not create another timer.",chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
+      const result=await host.send(target.tabId,{completionText:marker+" completed. Continue the ongoing authorized task using its saved memory. This repeating timer will notify again automatically; do not create another timer.\n\nResearchTube verified the current chatTabId: "+target.tabId+". Use this exact ID for agent_memory_read, plan tools and site_list_tabs/site_read and other chat-scoped tools. If you need the group, call system_get_chat_context with this explicit chatTabId. Never use a tab ID saved in an older checkpoint. If rejected, reidentify this chat.",chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
       if(record.status!=="working")return;
       if(result?.sent)acknowledged();
-      else record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";
+      else {record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";defer(record.repeatPhase==="uncertain"?"TIMER_SEND_UNCERTAIN":"TIMER_SEND_DEFERRED");}
     }catch(error){
       // The send implementation may have failed after input mutation.
       record.repeatPhase="uncertain";
+      defer("TIMER_SEND_UNCERTAIN",10000);
       host.log?.("Repeating timer send uncertain",{taskId:record.taskId,code:error.code||"CHAT_UNAVAILABLE"});
     }finally{delivering.delete(record.taskId);await save();}
   }
@@ -156,7 +173,7 @@ export function createTaskCompletionDelivery(host) {
     try {
       for (const record of records) {
         if(record.repeat){
-          try{await tickRepeat(record);}catch(error){host.log?.("Repeating timer tick unavailable",{taskId:record.taskId,code:error.code||"CHAT_UNAVAILABLE"});}
+          try{await tickRepeat(record);}catch(error){repeatRetryAt.set(record.taskId,host.now()+10000);repeatDecision(record,error.code||"TIMER_LOOKUP_FAILED");host.log?.("Repeating timer tick unavailable",{taskId:record.taskId,code:error.code||"CHAT_UNAVAILABLE"});}
           continue;
         }
         if (terminal(record) || host.now() < (record.nextPollAt || 0)) continue;
@@ -171,7 +188,7 @@ export function createTaskCompletionDelivery(host) {
       }
       const done = records.filter(terminal);
       const remove = new Set(done.slice(0, Math.max(0, done.length - host.historyLimit())).map(task => task.taskId));
-      records = records.filter(task => !remove.has(task.taskId)); await save();
+      if(remove.size){records = records.filter(task => !remove.has(task.taskId)); await save();}
       if (records.some(task => !terminal(task))) host.schedule(1000);
     } finally { ticking = false; }
   }

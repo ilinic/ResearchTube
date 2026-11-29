@@ -80,10 +80,36 @@ class Trace:
         self.sequence = 0
         self.export_lock = threading.Lock()
         self.export_path = None
+        # Private read-only scheduler traffic is measured, not journaled
+        # individually. This fixed-size map cannot grow with chat count.
+        self.poll_counts = {}
 
     def _expire(self, now):
         for buffer in (*self.history, *self.pending):
             buffer.expire(now-self.ttl)
+
+    def _append_locked(self, event, now):
+        at = event.get("atMs", now*1000)
+        event["atMs"] = at
+        event["ts"] = datetime.fromtimestamp(at/1000, timezone.utc).isoformat()
+        self.sequence += 1
+        event["eventId"] = f"{INSTANCE}:{self.sequence}"
+        data = (json.dumps(event,separators=(",",":"),allow_nan=False)+"\n").encode()
+        if len(data)>4096:
+            self.dropped+=1
+            return
+        self._expire(now)
+        priority = int(event.get("level") in ("WARN","ERROR"))
+        item=(now,data)
+        self.dropped += self.history[priority].append(item)
+        self.dropped += self.pending[priority].append(item)
+        if sum(b.bytes for b in self.pending)>=256*1024 or priority:
+            self.wake.set()
+
+    def _flush_polls_locked(self, now):
+        for (tool, stage), count in self.poll_counts.items():
+            self._append_locked({"component":"agent","event":"SCHEDULER_POLL_AGGREGATE","level":"INFO","tool":tool,"stage":stage,"rowsAffected":count,"instanceId":INSTANCE}, now)
+        self.poll_counts.clear()
 
     def add(self, values):
         try:
@@ -94,22 +120,17 @@ class Trace:
             at = event.get("atMs", now*1000)
             if abs(at-now*1000) > self.ttl*1000:
                 return
-            event["atMs"] = at
-            event["ts"] = datetime.fromtimestamp(at/1000, timezone.utc).isoformat()
             with self.lock:
-                self.sequence += 1
-                event["eventId"] = f"{INSTANCE}:{self.sequence}"
-                data = (json.dumps(event,separators=(",",":"),allow_nan=False)+"\n").encode()
-                if len(data)>4096:
-                    self.dropped+=1
+                if (event.get("component")=="agent"
+                    and event.get("tool") in ("__plan_scan","__plan_peek")
+                    and event.get("level","INFO")=="INFO"
+                    and event.get("event") in ("AGENT_REQUEST_RECEIVED","AGENT_TOOL_STARTED","AGENT_TOOL_COMPLETED","AGENT_RESPONSE_SENT")
+                    and event.get("attempt",1)==1
+                    and event.get("httpStatus",200)<400):
+                    key=(event["tool"],event["event"])
+                    self.poll_counts[key]=self.poll_counts.get(key,0)+1
                     return
-                self._expire(now)
-                priority = int(event.get("level") in ("WARN","ERROR"))
-                item=(now,data)
-                self.dropped += self.history[priority].append(item)
-                self.dropped += self.pending[priority].append(item)
-                if sum(b.bytes for b in self.pending)>=256*1024 or priority:
-                    self.wake.set()
+                self._append_locked(event, now)
         except Exception:
             return
 
@@ -154,6 +175,7 @@ class Trace:
         while segments and total>self.disk_bytes:
             path,size=segments.pop(0);path.unlink();total-=size
         with self.lock:
+            self._flush_polls_locked(time.time())
             self._expire(time.time())
             batch=sorted((item for buffer in self.pending for item in buffer.drain()),key=lambda item:item[0])
         try:
@@ -209,6 +231,7 @@ class Trace:
             stamp,event_id=cursor.split("|",1)
             before=(float(stamp),event_id)
         with self.lock:
+            self._flush_polls_locked(time.time())
             self._expire(time.time())
             snapshot=[data for buffer in self.history for _,data in buffer.items]
             dropped,disk_errors=self.dropped,self.disk_errors
@@ -270,13 +293,17 @@ class Trace:
                     label=(event.get("component","unknown"),event.get("tool","unknown"))
                     if len(stats)<256 or label in stats:
                         item=stats.setdefault(label,{"events":0,"errors":0,"completed":0,"failed":0,"retries":0,"maxQueueDepth":0,"durations":[]})
-                        item["events"]+=1
-                        item["errors"]+=int(event.get("level")=="ERROR")
                         kind=event.get("event","")
+                        count=1
+                        if kind=="SCHEDULER_POLL_AGGREGATE":
+                            count=max(1,int(event.get("rowsAffected",1)))
+                            kind=event.get("stage","")
+                        item["events"]+=count
+                        item["errors"]+=int(event.get("level")=="ERROR")
                         item["retries"]+=int(kind=="RETRY_STARTED")
                         item["maxQueueDepth"]=max(item["maxQueueDepth"],event.get("queueDepth",0))
                         if kind in ("AGENT_TOOL_COMPLETED","EXTENSION_TOOL_COMPLETED"):
-                            item["completed"]+=1
+                            item["completed"]+=count
                             if isinstance(event.get("durationMs"),(int,float)) and len(item["durations"])<25000:
                                 item["durations"].append(event["durationMs"])
                         if kind in ("AGENT_TOOL_FAILED","EXTENSION_TOOL_FAILED"):

@@ -321,8 +321,8 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
   assert.equal((await repeat.startRepeating({tabId:42,conversationId:"chat-a",intervalMs:180000,timeZone:"Pacific/Auckland"})).taskId,first.taskId);
   now+=180000;busy=true;await repeat.tick();assert.equal(sent.length,0);
   now+=300000;busy=false;pending=true;await repeat.tick();assert.equal(sent.length,0);
-  pending=false;target={tabId:43,conversationId:"chat-a",chatPath:"/c/chat-a"};await repeat.tick();
-  assert.equal(sent[0].id,43);assert.equal(sent.length,1);
+  pending=false;now+=3000;target={tabId:43,conversationId:"chat-a",chatPath:"/c/chat-a"};await repeat.tick();
+  assert.equal(sent[0].id,43);assert.equal(sent.length,1);assert.match(sent[0].text,/chatTabId: 43/);
   assert.equal((await repeat.repeatingStatus(first.taskId)).fireCount,1);
   assert.equal((await repeat.repeatingStatus(first.taskId)).remainingSeconds,180);
   repeat=createTaskCompletionDelivery(repeatHost);
@@ -330,7 +330,7 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
   now+=180000;ack=false;await repeat.tick();assert.equal(sent.length,3);
   assert.equal((await repeat.repeatingStatus(first.taskId)).deliveryUncertain,true);
   await repeat.tick();assert.equal(sent.length,3);
-  markers=["ResearchTube timer "+first.taskId+" tick 3"];await repeat.tick();
+  now+=10000;markers=["ResearchTube timer "+first.taskId+" tick 3"];await repeat.tick();
   assert.equal((await repeat.repeatingStatus(first.taskId)).fireCount,3);
   assert.equal((await repeat.repeatingStatus(first.taskId,true)).cancelled,true);
   now+=180000;await repeat.tick();assert.equal(sent.length,3);

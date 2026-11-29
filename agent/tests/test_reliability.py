@@ -85,3 +85,18 @@ class ReliabilityTraceTest(unittest.TestCase):
             self.assertEqual(own["calls"],1)
             self.assertEqual(own["duplicateBytes"],400)
             self.assertEqual(own["promptBytes"],50)
+
+    def test_private_scheduler_reads_are_aggregated_without_losing_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            trace=Trace(max_events=200)
+            trace.root=Path(directory)
+            for i in range(1000):
+                trace.add({"component":"agent","tool":"__plan_peek","event":"AGENT_TOOL_COMPLETED","durationMs":1,"requestId":f"poll-{i}"})
+            trace.add({"component":"agent","tool":"__plan_peek","event":"AGENT_TOOL_FAILED","level":"ERROR","requestId":"error","code":"DB_BUSY"})
+            trace._flush()
+            page=trace.query({"includeSummary":True,"limit":10})
+            self.assertEqual(len(page["events"]),2)
+            self.assertEqual(page["summary"][0]["completed"],1000)
+            self.assertEqual(page["summary"][0]["failed"],1)
+            self.assertEqual(page["dropped"],0)
+            self.assertTrue(trace.query({"requestId":"error"})["events"])
