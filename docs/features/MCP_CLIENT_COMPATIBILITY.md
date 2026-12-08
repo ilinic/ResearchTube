@@ -1,0 +1,7 @@
+# MCP client response compatibility
+
+The existing MCP URL, OAuth scopes, access tokens and user identity remain unchanged. For each authenticated tool call the Worker takes client_id (or azp) from the verified token and reads the client's registered redirectUris in D1. Known ChatGPT connector callbacks use structured mode; other clients, missing metadata and lookup failures use compatible mode. This classification is formatting-only, not an authorization or identity proof. Results are cached by OAuth client ID for five minutes, up to 256 entries. No token, client ID or raw callback is written to diagnostic logs.
+
+The v2 direct relay handshake negotiates per-request responseMode without adding any public tool arguments. Structured mode keeps existing duplicate JSON removal and repeated-read optimization. Compatible mode preserves original content, structuredContent, independent media and metadata, and bypasses the repeated-read cache. The Worker restores plain JSON text if it is missing, including for legacy extensions. An old extension may still suppress a repeated read; update the extension for complete compatibility. A new extension accepts old Workers and uses the historical mode when they do not advertise responseModes.
+
+The OAuth provider's registered callback metadata, not the login provider (Google/Microsoft), identifies the MCP client. Neither a global setting nor a second endpoint is needed. Worker logs MCP_CLIENT_RESPONSE_MODE and MCP_RESPONSE_PREPARED with family and responseMode. Existing transport size diagnostics remain enabled.

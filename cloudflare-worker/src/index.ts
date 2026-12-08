@@ -116,7 +116,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     ]);
     if (!issued[2].meta.changes) throw new PublicError("EXTENSION_AUTHENTICATION_REQUIRED", "This extension connection was replaced.", 401);
     await roomRequest(env, device.user_id, "/activate", { installationId: device.id });
-    return json({ ticket, expiresAt, capabilities: { directTools: 1 } });
+    return json({ ticket, expiresAt, capabilities: { directTools: 1, responseModes: 1 } });
   }
   if (path === "/api/installation/check" && request.method === "POST") {
     const device = await installation(request, env);

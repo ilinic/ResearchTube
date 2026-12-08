@@ -1,3 +1,4 @@
+import { clientResponseProfile, ensureCompatibleResult, type ResponseMode } from "./client-response";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ReadResourceRequestSchema, McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
@@ -33,8 +34,17 @@ export async function mcpResponse(request: Request, env: Env, auth: Auth): Promi
   // Authenticate before SDK dispatch, including unknown tool calls. Discovery
   // alone is public; tool execution never falls back to cookie authentication.
   let userId: string | undefined;
+  let responseMode: ResponseMode = "compatible";
+  let clientFamily = "unknown";
   if (body?.method === "tools/call") {
-    try { userId = await authenticateMcp(request, env, auth); }
+    try {
+      const identity = await authenticateMcp(request, env, auth);
+      userId = identity.userId;
+      const profile = await clientResponseProfile(env, identity.clientId);
+      responseMode = profile.responseMode;
+      clientFamily = profile.family;
+      console.info(JSON.stringify({component:"worker",event:"MCP_CLIENT_RESPONSE_MODE",requestId,clientFamily,responseMode,atMs:Date.now()}));
+    }
     catch (error) {
       if (!(error instanceof PublicError)) return errorResponse(error);
       console.warn(JSON.stringify({component:"worker",event:"MCP_AUTH_FAILED",requestId,code:error.code,httpStatus:error.status,atMs:Date.now()}));
@@ -69,10 +79,11 @@ export async function mcpResponse(request: Request, env: Env, auth: Auth): Promi
         return toolResult(setupResult(env, await roomRequest(env, userId, "/status", {})));
       }
       const response = await roomRequest(env, userId, "/dispatch", {
-        workerReceivedAtMs, requestId,
+        workerReceivedAtMs, requestId, responseMode,
         request: { jsonrpc: "2.0", method: "tools/call", params: { name: params.name, arguments: args } } });
       if (response.error) throw new PublicError("BROWSER_TOOL_ERROR", "The browser could not execute this tool. Check ResearchTube diagnostics.");
-      return CallToolResultSchema.parse(response.result);
+      const result = CallToolResultSchema.parse(response.result);
+      return responseMode === "compatible" ? ensureCompatibleResult(result) : result;
     } catch (error) {
       return { ...toolResult({ error: { code: error instanceof PublicError ? error.code : "BROWSER_UNAVAILABLE",
         message: error instanceof PublicError ? error.message : "ResearchTube could not complete this browser request.", requestId, executionState: error instanceof PublicError && ["EXTENSION_OFFLINE","EXTENSION_UPDATE_REQUIRED","EXTENSION_REPLACED","BROWSER_BUSY","INVALID_ARGUMENT","TOOL_NOT_FOUND"].includes(error.code) ? "not_started" : "unknown" } }), isError: true };
@@ -82,7 +93,7 @@ export async function mcpResponse(request: Request, env: Env, auth: Auth): Promi
   await server.connect(transport);
   try {
     const response=await transport.handleRequest(request,{parsedBody:body});
-    if(body?.method==="tools/call")console.info(JSON.stringify({component:"worker",event:"MCP_RESPONSE_PREPARED",requestId,httpStatus:response.status,atMs:Date.now(),durationMs:Date.now()-workerReceivedAtMs}));
+    if(body?.method==="tools/call")console.info(JSON.stringify({component:"worker",event:"MCP_RESPONSE_PREPARED",requestId,clientFamily,responseMode,httpStatus:response.status,atMs:Date.now(),durationMs:Date.now()-workerReceivedAtMs}));
     return response;
   }
   finally { await server.close(); }

@@ -133,7 +133,7 @@ export function createCloudConnection(host) {
         ws.onopen = () => {
           if (socket !== ws || revision !== generation) { ws.close(); return; }
           lastPong = now(); attempts = 0; nextRetryAt = 0;
-          ws.send("direct-tools-v1");
+          ws.send(ticket.capabilities?.responseModes === 1 ? "direct-tools-v2" : "direct-tools-v1");
           heartbeat = host.setInterval(() => {
             if (socket !== ws || ws.readyState !== 1) return;
             if (now() - lastPong > 30000) { ws.close(); return; }
@@ -181,7 +181,8 @@ export function createCloudConnection(host) {
       await local.set({ [KEY]: { ...credential, revoked: true, revokedCode: "EXTENSION_REPLACED" } });
       await publish("error", "EXTENSION_REPLACED"); return;
     }
-    if (message.type !== "request" || Object.keys(message).some(key => !["type", "requestId", "installationId", "request", "timing"].includes(key)) ||
+    if (message.type !== "request" || Object.keys(message).some(key => !["type", "requestId", "installationId", "request", "timing", "responseMode"].includes(key)) ||
+        (message.responseMode !== undefined && !["structured", "compatible"].includes(message.responseMode)) ||
         !UUID.test(message.requestId) || message.installationId !== credential.installationId ||
         !message.timing || Object.keys(message.timing).some(key => !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].includes(key)) ||
         !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].every(key => Number.isSafeInteger(message.timing[key])) ||
@@ -244,8 +245,11 @@ export function createCloudConnection(host) {
     if (socket !== ws || ws.readyState !== 1) { try{host.diagnostic?.("EXTENSION_RESPONSE_LOST",{requestId:message.requestId,tool:toolName,level:"ERROR",executionState:"unknown"});}catch{} return; }
     record("extension.returned", Date.now());
     const originalResult=response.result;
+    // Missing responseMode means a legacy Worker. New Workers always provide
+    // the authenticated client's explicit profile after negotiating v2.
+    const optimized=message.responseMode !== "compatible";
     let repeated=null, beforeCompact=originalResult;
-    if(originalResult) {
+    if(originalResult && optimized) {
       try { repeated=await repeatedReads.prepare(toolName,message.request.params.arguments,originalResult,verifiedTarget,message.requestId); } catch { /* always fall back to full result */ }
       beforeCompact=repeated?.result??originalResult;
       response={...response,result:compactMcpResult(beforeCompact)};

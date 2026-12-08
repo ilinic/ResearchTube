@@ -94,7 +94,7 @@ export async function createAuth(env: Env): Promise<Auth> {
   };
 }
 
-export async function authenticateMcp(request: Request, env: Env, auth: Auth): Promise<string> {
+export async function authenticateMcp(request: Request, env: Env, auth: Auth): Promise<{ userId: string; clientId: string | null }> {
   const token = bearer(request);
   let claims;
   try { claims = await auth.api.verifyResearchTubeToken({ body: { token } }); }
@@ -115,7 +115,9 @@ export async function authenticateMcp(request: Request, env: Env, auth: Auth): P
       typeof claims.sub !== "string" || !claims.sub || typeof claims.exp !== "number" || claims.exp * 1000 <= Date.now())
     throw new PublicError("AUTHENTICATION_REQUIRED", "The access token is not valid for ResearchTube.", 401);
   if (!scopes.includes(MCP_SCOPE)) throw new PublicError("INSUFFICIENT_SCOPE", "Authorize access to ResearchTube tools.", 403);
-  return claims.sub;
+  const identity = claims as unknown as { client_id?: unknown; azp?: unknown };
+  const id = identity.client_id ?? identity.azp;
+  return { userId: claims.sub, clientId: typeof id === "string" && id.length > 0 && id.length <= 1024 ? id : null };
 }
 
 export async function browserUser(request: Request, auth: Auth): Promise<string> {

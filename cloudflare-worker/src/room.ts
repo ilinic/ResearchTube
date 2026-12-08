@@ -1,3 +1,4 @@
+import type { ResponseMode } from "./client-response";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import validateArguments from "./validators.js";
@@ -5,7 +6,7 @@ import { MAX_BYTES, PublicError, errorResponse, json, readJson, type Env } from 
 
 type ToolCallRequest = { jsonrpc: "2.0"; method: "tools/call"; params: { name: string; arguments: Record<string, unknown> } };
 
-interface SocketIdentity { installationId: string; connectionId?: string; directTools?: boolean }
+interface SocketIdentity { installationId: string; connectionId?: string; directTools?: boolean; responseModes?: boolean }
 interface Pending {
   socket: WebSocket;
   resolve: (value: Record<string, unknown>) => void;
@@ -76,12 +77,12 @@ export class BrowserRoom extends DurableObject<Env> {
       if (path === "/dispatch") {
         const body = z.object({ request: z.object({ jsonrpc: z.literal("2.0"), method: z.literal("tools/call"),
           params: z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) }).strict() }).strict(),
-          workerReceivedAtMs: z.number().int().nonnegative(), requestId: z.string().uuid().optional() }).strict().parse(await readJson(request));
+          workerReceivedAtMs: z.number().int().nonnegative(), requestId: z.string().uuid().optional(), responseMode: z.enum(["structured", "compatible"]).optional() }).strict().parse(await readJson(request));
         const name = body.request.params.name;
         if (!Object.hasOwn(validateArguments, name) || name === "system_connection_status" || !(validateArguments as Record<string, any>)[name](body.request.params.arguments))
           throw new PublicError("INVALID_ARGUMENT", "Arguments do not match an available tool.");
         const socket = await this.waitForSocket();
-        return json(await this.dispatch(socket, body.request, body.workerReceivedAtMs, Date.now(), body.requestId));
+        return json(await this.dispatch(socket, body.request, body.workerReceivedAtMs, Date.now(), body.requestId, body.responseMode));
       }
       return new Response(null, { status: 404 });
     } catch (error) {
@@ -129,7 +130,7 @@ export class BrowserRoom extends DurableObject<Env> {
       throw new PublicError("EXTENSION_OFFLINE", "Extension reconnect timed out; no tool was dispatched. Retry after Chrome reconnects.",503);
     } finally {this.reconnectWaiters--;}
   }
-  private dispatch(socket: WebSocket, request: ToolCallRequest, workerReceivedAtMs: number, roomReceivedAtMs: number, requestId: string = crypto.randomUUID()): Promise<Record<string, unknown>> {
+  private dispatch(socket: WebSocket, request: ToolCallRequest, workerReceivedAtMs: number, roomReceivedAtMs: number, requestId: string = crypto.randomUUID(), responseMode: ResponseMode = "compatible"): Promise<Record<string, unknown>> {
     if (this.pending.size >= 100) throw new PublicError("BROWSER_BUSY", "Too many requests are running.", 429);
     const argumentChatTabId = request.params.arguments.chatTabId;
     const chatTabId = typeof argumentChatTabId === "number" && Number.isSafeInteger(argumentChatTabId) && argumentChatTabId >= 0 ? argumentChatTabId : undefined;
@@ -142,6 +143,7 @@ export class BrowserRoom extends DurableObject<Env> {
       this.pending.set(requestId, { socket, resolve, reject, timer, tool: request.params.name,
         ...(chatTabId !== undefined ? { chatTabId } : {}) });
       try { socket.send(JSON.stringify({ type: "request", requestId, installationId: (socket.deserializeAttachment() as SocketIdentity).installationId, request,
+        ...((socket.deserializeAttachment() as SocketIdentity).responseModes ? { responseMode } : {}),
         timing: { workerReceivedAtMs, roomReceivedAtMs, roomForwardedAtMs: Date.now() } })); }
       catch { clearTimeout(timer); this.pending.delete(requestId); reject(new PublicError("BROWSER_OUTCOME_UNKNOWN", "The extension disconnected during dispatch. Reconcile before retrying.", 409)); }
     });
@@ -149,8 +151,8 @@ export class BrowserRoom extends DurableObject<Env> {
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
     const identity = socket.deserializeAttachment() as SocketIdentity;
     if (!identity?.connectionId) { this.rejectSocket(socket, "BROWSER_OUTCOME_UNKNOWN", "The extension session is invalid."); socket.close(1008, "Invalid session"); return; }
-    if (data === "direct-tools-v1") {
-      socket.serializeAttachment({ ...identity, directTools: true }); socket.send("direct-tools-ready"); return;
+    if (data === "direct-tools-v1" || data === "direct-tools-v2") {
+      socket.serializeAttachment({ ...identity, directTools: true, responseModes: data === "direct-tools-v2" }); socket.send("direct-tools-ready"); return;
     }
     if (data === "ping") { socket.send("pong"); return; }
     if (typeof data !== "string" || new TextEncoder().encode(data).length > MAX_BYTES) { socket.close(1009, "Invalid payload"); this.rejectSocket(socket, "BROWSER_PROTOCOL_ERROR", "Invalid extension response."); return; }

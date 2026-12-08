@@ -108,3 +108,21 @@ test("a request waits for same-installation reconnect before forwarding exactly 
   next.socket.send(JSON.stringify({type:"response",requestId:command.requestId,result:{content:[{type:"text",text:"recovered"}]}}));
   expect((await (await pending).json()).result.content[0].text).toBe("recovered");
 },20000);
+
+test("negotiated response mode is per request and legacy relay is unchanged", async () => {
+  const {stub,socket} = await setup(false);
+  const ack = new Promise(resolve => socket.addEventListener("message", event => resolve(event.data), {once:true}));
+  socket.send("direct-tools-v2"); expect(await ack).toBe("direct-tools-ready");
+  for (const mode of ["compatible","structured","compatible"]) {
+    const incoming=message(socket), pending=roomPost(stub,"/dispatch",{...request(),responseMode:mode});
+    const command=await incoming;
+    expect(command.responseMode).toBe(mode);
+    socket.send(JSON.stringify({type:"response",requestId:command.requestId,result:{content:[{type:"text",text:"ok"}]}}));
+    expect((await (await pending).json()).result.content[0].text).toBe("ok");
+  }
+  const legacy=await setup();
+  const incoming=message(legacy.socket), pending=roomPost(legacy.stub,"/dispatch",{...request(),responseMode:"compatible"});
+  const command=await incoming; expect(command).not.toHaveProperty("responseMode");
+  legacy.socket.send(JSON.stringify({type:"response",requestId:command.requestId,result:{content:[{type:"text",text:"ok"}]}}));
+  await pending;
+});
