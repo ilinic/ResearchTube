@@ -124,7 +124,7 @@ export function createTaskCompletionDelivery(host) {
     };
     delivering.set(record.taskId,target.tabId);
     try{
-      const result=await host.send(target.tabId,{completionText:marker+" completed. Continue the ongoing authorized task using its saved memory. This repeating timer will notify again automatically; do not create another timer.\n\nResearchTube verified the current chatTabId: "+target.tabId+". Use this exact ID for agent_memory_read, plan tools and site_list_tabs/site_read and other chat-scoped tools. If you need the group, call system_get_chat_context with this explicit chatTabId. Never use a tab ID saved in an older checkpoint. If rejected, reidentify this chat.",chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
+      const result=await host.send(target.tabId,{completionText:marker+" completed. Continue the ongoing authorized task using its saved memory. This repeating timer will notify again automatically; do not create another timer.\n\nResearchTube verified the current chatTabId: "+target.tabId+". Use this exact ID for site_list_tabs/site_read and other chat-scoped tools. If you need the group, call system_get_chat_context with this explicit chatTabId. Never use a tab ID saved in an older checkpoint. If rejected, reidentify this chat.",chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
       if(record.status!=="working")return;
       if(result?.sent)acknowledged();
       else {record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";defer(record.repeatPhase==="uncertain"?"TIMER_SEND_UNCERTAIN":"TIMER_SEND_DEFERRED");}

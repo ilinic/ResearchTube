@@ -48,8 +48,8 @@ except ImportError:
     from task_history import TaskHistory
     from browser_resources import save_browser_resource
 
-AGENT_VERSION = "2.8.23"
-INTERFACE_VERSION = 97
+AGENT_VERSION = "2.8.24"
+INTERFACE_VERSION = 98
 DEFAULT_PORT = 17843
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 MAX_GOOGLE_TRANSLATE_AUDIO_BYTES = 16 * 1024 * 1024
@@ -1114,10 +1114,11 @@ class WorkspacePathResolver:
 
 
 try:
-    from . import scheduled_memory, reliability
+    from . import scheduled_memory, reliability, documents
 except ImportError:
     import scheduled_memory
     import reliability
+    import documents
 
 
 def memory_path(logical):
@@ -1134,7 +1135,9 @@ async def memory_tool_call(name, arguments):
     started = time.monotonic()
     reliability.emit("AGENT_TOOL_STARTED", tool=name,version=AGENT_VERSION)
     try:
-        if name == "system_get_trace":
+        if name == "documents":
+            value = await asyncio.to_thread(documents.call, arguments, lambda path: WorkspacePathResolver().resolve_destination(path,field_name="workspacePath",error_code="WORKSPACE_PATH_INVALID").physical_path)
+        elif name == "system_get_trace":
             value = await asyncio.to_thread(reliability.TRACE.query, arguments)
         elif name == "system_export_trace":
             value = await asyncio.to_thread(reliability.TRACE.export, memory_path("scheduled/reliability-trace.jsonl"), arguments)
@@ -1162,6 +1165,11 @@ async def memory_tool_call(name, arguments):
             value = await asyncio.to_thread(scheduled_memory.call, memory_path, name, arguments)
         reliability.emit("AGENT_TOOL_COMPLETED", tool=name, durationMs=(time.monotonic()-started)*1000, executionState="completed")
         return value
+    except documents.DocumentError as error:
+        reliability.emit("AGENT_TOOL_FAILED",tool=name,level="ERROR",code=error.code,executionState=error.executionState,durationMs=(time.monotonic()-started)*1000)
+        failure=AgentApiError(error.code,str(error))
+        failure.executionState=error.executionState
+        raise failure from error
     except scheduled_memory.MemoryOperationError as error:
         reliability.emit("AGENT_TOOL_FAILED", tool=name, level="ERROR", code=error.code, executionState=error.executionState, sqliteCode=error.sqlite_code, sqliteName=error.sqlite_name, statementIndex=error.index, durationMs=(time.monotonic()-started)*1000)
         failure = AgentApiError(error.code, str(error))

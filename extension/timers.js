@@ -25,7 +25,7 @@ export const TIMER_TOOL_NAMES = Object.freeze(["timer_start", "timer_status", "t
 export function timerDefinitions(readAnnotations, writeAnnotations) {
   return [
     { name: "timer_start", title: "Start a persistent repeating chat timer",
-      description: "Start a persistent repeating timer for the verified current ChatGPT tab. Unlimited wake-ups until timer_cancel; wait for idle and confirmed Send before the next interval. Survives browser/Agent restart and tabId changes. Call once, finish the response; never recreate it or poll waiting for completion. Use duration >= 1 second. No one-shot mode. If the persistent plan queue already drives this chat, use it instead.",
+      description: "Start a persistent repeating timer for the verified current ChatGPT tab. Unlimited wake-ups until timer_cancel; wait for idle and confirmed Send before the next interval. Survives browser/Agent restart and tabId changes. Call once, finish the response; never recreate it or poll waiting for completion. Use duration >= 1 second. No one-shot mode.",
       annotations: { ...writeAnnotations, openWorldHint: true },
       inputSchema: object({ duration: { ...number, description: "Recurring interval, at least one second after unit conversion." }, unit: { enum: ["seconds", "minutes", "hours"], default: "seconds" }, timeZone: { ...text, description: "Optional IANA zone for displaying timestamps." } }, ["duration"]),
       outputSchema: timerTaskSchema,

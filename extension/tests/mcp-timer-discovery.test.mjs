@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 const bundle = await readFile(new URL('../dist/background.js', import.meta.url), 'utf8');
-const timers = ['timer_start', 'timer_status', 'timer_cancel'];
+const timers = ['timer'];
 const limits = {
  mediaCaptureFrameMaxFrames:20, mediaClipMaxSegments:20,
  cameraRecordAudioMaxMinutes:10,cameraRecordVideoMaxMinutes:1,
@@ -38,12 +38,12 @@ for(const name of timers) {
  assert.equal(tool.inputSchema.type,'object');
  assert.ok(tool.outputSchema.anyOf);
 }
-const start=listed.result.tools.find(t=>t.name==="timer_start");
-assert.ok(start.inputSchema.required.includes("tabId"));
+const start=listed.result.tools.find(t=>t.name==="timer");
+assert.ok(start.inputSchema.required.includes("op")); assert.ok(start.inputSchema.properties.tabId);
 for(const field of ["repeat","until","clockSource"])assert.ok(!Object.hasOwn(start.inputSchema.properties,field));
 const catalog=await clean.context.mcpToolSettingsCatalog();
 for(const name of timers) assert.ok(catalog.some(tool=>tool.name===name && tool.group==='timers' && tool.enabled));
-assert.ok(clean.messages.some(message=>message.includes('timers=timer_start,timer_status,timer_cancel')));
+assert.ok(clean.messages.some(message=>message.includes('timers=timer')));
 assert.ok(!names.includes('media_load_workspace_image'),'private widget actions must stay private');
 for(const code of ['AGENT_UNAVAILABLE','AGENT_INTERFACE_MISMATCH','CONFIG_INVALID','AGENT_INVALID_RESPONSE']) {
  const offline=worker({agentError:code});
@@ -52,17 +52,17 @@ for(const code of ['AGENT_UNAVAILABLE','AGENT_INTERFACE_MISMATCH','CONFIG_INVALI
 }
 const disabled=worker({enabledByName:{timer_start:false}});
 const filtered=await disabled.list();
-assert.ok(!filtered.result.tools.some(tool=>tool.name==='timer_start'),'saved disabled choice must remain authoritative');
-assert.ok(filtered.result.tools.some(tool=>tool.name==='timer_status'));
-assert.ok(disabled.messages.some(message=>message.includes('disabledTimers=timer_start')));
+assert.ok(!filtered.result.tools.some(tool=>tool.name==='timer'),'saved disabled choice must remain authoritative');
+assert.ok(!filtered.result.tools.some(tool=>tool.name==='timer_status'));
+assert.ok(disabled.messages.some(message=>message.includes('disabledTimers=timer')));
 const developer=worker({defaultEnabled:false});
 const defaults=await developer.list();
 for(const name of timers) assert.ok(defaults.result.tools.some(tool=>tool.name===name), 'built-in timers ignore the custom-tool default');
 assert.ok(defaults.result.tools.some(tool=>tool.name==='system_agent_status'));
 // A newly discovered custom tool uses the developer default; saved choices win.
-assert.equal((await developer.context.updateMcpToolEnabled('timer_start',true)).ok,true);
-assert.ok((await developer.list()).result.tools.some(tool=>tool.name==='timer_start'));
-console.log(`shipped MCP tools/list: ${names.length} public tools; all three timers present; filters/offline discovery verified`);
+assert.equal((await developer.context.updateMcpToolEnabled('timer',true)).ok,true);
+assert.ok((await developer.list()).result.tools.some(tool=>tool.name==='timer'));
+console.log(`shipped MCP tools/list: ${names.length} public tools; compact timer present; filters/offline discovery verified`);
 
 for (const defaultEnabled of [true,false]) {
  const custom=worker({defaultEnabled});
