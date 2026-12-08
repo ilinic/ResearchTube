@@ -1,6 +1,6 @@
 # My Documents
 
-The Local Agent resolves the Windows Documents known folder via the shell API, including a redirected Documents location. No directory selection or per-chat folder configuration. On Linux/macOS the first release uses ~/Documents. Only normal files and folders under that root are accessible; absolute paths, parent traversal, symbolic links, junctions, reparse points and special device names are refused. All authenticated ResearchTube chats and local Codex use the same root.
+The Local Agent resolves the Windows Documents known folder via the shell API, including a redirected Documents location. No directory selection or per-chat folder configuration. On Linux/macOS the first release uses ~/Documents. Normal files and folders under that root are accessible; absolute paths, parent traversal, symbolic links, junctions and special device names are refused. Resolved paths must remain inside Documents. Non-redirecting regular cloud-file reparse points are not rejected solely for their attributes. Hard-link counts are deliberately ignored: a hard link already created locally can expose data from outside Documents, so this interface assumes a trusted local filesystem. Atomic replacement edits the named file rather than modifying other hard-linked names. All authenticated ResearchTube chats and local Codex use the same root.
 
 One public MCP tool, `documents`, supports:
 

@@ -10,7 +10,6 @@ import threading
 from pathlib import Path
 
 _LOCK = threading.RLock()
-_WINDOWS = os.name == "nt"
 MAX_TEXT = 16 * 1024 * 1024
 MAX_REPLY = 24 * 1024
 MAX_COPY = 256 * 1024 * 1024
@@ -51,70 +50,16 @@ def parts(path, allow_root=False):
             fail("DOCUMENTS_PATH_INVALID","Absolute paths, traversal, and Windows special names are prohibited.")
     return result
 
-def windows_link_count(path):
-    """Obtain real link metadata when Windows' fast lstat returns zero."""
-    from ctypes import wintypes
-
-    class FileInformation(ctypes.Structure):
-        _fields_ = [
-            ("attributes", wintypes.DWORD),
-            ("created", wintypes.FILETIME),
-            ("accessed", wintypes.FILETIME),
-            ("written", wintypes.FILETIME),
-            ("volume", wintypes.DWORD),
-            ("size_high", wintypes.DWORD),
-            ("size_low", wintypes.DWORD),
-            ("links", wintypes.DWORD),
-            ("index_high", wintypes.DWORD),
-            ("index_low", wintypes.DWORD),
-        ]
-
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    create = kernel.CreateFileW
-    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    create.restype = wintypes.HANDLE
-    get_info = kernel.GetFileInformationByHandle
-    get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(FileInformation)]
-    get_info.restype = wintypes.BOOL
-    close = kernel.CloseHandle
-    close.argtypes = [wintypes.HANDLE]
-    close.restype = wintypes.BOOL
-
-    # Extended absolute paths support long Documents paths and redirected UNC roots.
-    name = str(path.absolute())
-    if not name.startswith("\\\\?\\"):
-        name = "\\\\?\\UNC\\" + name[2:] if name.startswith("\\\\") else "\\\\?\\" + name
-    # FILE_READ_ATTRIBUTES, share read/write/delete, OPEN_EXISTING,
-    # FILE_FLAG_OPEN_REPARSE_POINT: never follow a final-component link.
-    handle = create(name, 0x80, 0x7, None, 3, 0x00200000, None)
-    if handle is None or handle == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        info = FileInformation()
-        if not get_info(handle, ctypes.byref(info)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        if info.attributes & 0x400:
-            fail("DOCUMENTS_REDIRECT", "Symbolic links, junctions and reparse points are not followed.")
-        if info.attributes & 0x10:
-            fail("DOCUMENTS_PATH_INVALID", "Only normal files and directories are supported.")
-        return info.links
-    finally:
-        close(handle)
-
-
 def check_path_info(path, info):
-    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-        fail("DOCUMENTS_REDIRECT", "Symbolic links, junctions and reparse points are not followed.")
-    if stat.S_ISDIR(info.st_mode):
-        return
-    if not stat.S_ISREG(info.st_mode):
+    # Windows fast metadata can report missing or inconsistent link counts.
+    # Do not use st_nlink as a condition for ordinary file access.
+    # Reject name-surrogate reparse points (symlinks/junctions), not cloud
+    # placeholders and other non-redirecting regular file metadata.
+    tag = getattr(info, "st_reparse_tag", 0) or 0
+    if stat.S_ISLNK(info.st_mode) or tag & 0x20000000:
+        fail("DOCUMENTS_REDIRECT", "Symbolic links and junctions are not followed.")
+    if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
         fail("DOCUMENTS_PATH_INVALID", "Only normal files and directories are supported.")
-    links = info.st_nlink
-    if _WINDOWS and links == 0:
-        links = windows_link_count(path)
-    if links != 1:
-        fail("DOCUMENTS_PATH_INVALID", "Files with multiple or unverifiable hard links are not supported.")
 
 
 def checked(root,path,allow_root=False):
@@ -126,6 +71,8 @@ def checked(root,path,allow_root=False):
         except FileNotFoundError:
             continue
         check_path_info(current, info)
+        if not current.resolve(strict=False).is_relative_to(root):
+            fail("DOCUMENTS_PATH_INVALID","Path escapes Documents.")
     if not current.resolve(strict=False).is_relative_to(root):
         fail("DOCUMENTS_PATH_INVALID","Path escapes Documents.")
     return current

@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 from agent import documents
 from agent.documents import call, DocumentError
 
@@ -42,42 +41,65 @@ class DocumentsTest(unittest.TestCase):
             self.assertTrue(run(op="delete",path=path,expected_version=created["version"])["deleted"])
             self.assertFalse((root/path).exists())
 
-    def test_windows_zero_link_count_checks_handle(self):
+    def test_regular_files_ignore_link_count_and_cloud_attribute(self):
         path=Path("normal.md")
-        info=SimpleNamespace(st_mode=stat.S_IFREG,st_nlink=0,st_file_attributes=0)
-        with patch.object(documents,"_WINDOWS",True), patch.object(documents,"windows_link_count",return_value=1) as native:
-            documents.check_path_info(path,info)
-            native.assert_called_once_with(path)
-        for links in (0,2):
-            with patch.object(documents,"_WINDOWS",True), patch.object(documents,"windows_link_count",return_value=links):
-                with self.assertRaises(DocumentError):
-                    documents.check_path_info(path,info)
-        with patch.object(documents,"_WINDOWS",True), patch.object(documents,"windows_link_count") as native:
-            info.st_file_attributes=0x400
-            with self.assertRaises(DocumentError):
+        for links in (0,1,2,10):
+            for attributes,tag in ((0,0),(0x400,0x9000001A)):
+                info=SimpleNamespace(st_mode=stat.S_IFREG,st_nlink=links,
+                                     st_file_attributes=attributes,st_reparse_tag=tag)
                 documents.check_path_info(path,info)
-            native.assert_not_called()
-        info.st_file_attributes=0
-        with patch.object(documents,"_WINDOWS",False):
-            with self.assertRaises(DocumentError):
-                documents.check_path_info(path,info)
+        # The count may be absent on unusual filesystem metadata.
+        documents.check_path_info(path,SimpleNamespace(st_mode=stat.S_IFREG))
 
-    def test_real_hard_links_are_rejected(self):
+    def test_name_surrogate_and_nonregular_files_rejected(self):
+        for mode,tag in ((stat.S_IFLNK,0),(stat.S_IFDIR,0xA0000003),
+                         (stat.S_IFREG,0xA000000C),(stat.S_IFIFO,0)):
+            info=SimpleNamespace(st_mode=mode,st_reparse_tag=tag)
+            with self.assertRaises(DocumentError):
+                documents.check_path_info(Path("redirect"),info)
+
+    def test_real_hard_links_inside_documents_are_ordinary_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            original=root/"original.md";original.write_text("original",encoding="utf-8")
+            alias=root/"alias.md"
+            try: os.link(original,alias)
+            except OSError as error: self.skipTest(str(error))
+            def run(**a): return call(a,lambda p:root/p,root)
+            info=run(op="stat",path="alias.md")
+            self.assertEqual(run(op="read",path="alias.md")["text"],"original")
+            new=run(op="write",path="alias.md",mode="replace",text="new",expected_version=info["version"])
+            self.assertEqual(run(op="read",path="alias.md")["text"],"new")
+            self.assertEqual(original.read_text(encoding="utf-8"),"original")
+            run(op="delete",path="alias.md",expected_version=new["version"])
+            self.assertTrue(original.exists())
+
+    def test_outside_symlink_rejected(self):
         with tempfile.TemporaryDirectory() as d:
             parent=Path(d);root=parent/"Documents";root.mkdir()
             outside=parent/"outside.md";outside.write_text("outside",encoding="utf-8")
-            inside=root/"linked.md"
-            try: os.link(outside,inside)
+            try: (root/"redirect.md").symlink_to(outside)
             except OSError as error: self.skipTest(str(error))
             with self.assertRaises(DocumentError):
-                call({"op":"read","path":"linked.md"},lambda p:root/p,root)
+                call({"op":"read","path":"redirect.md"},lambda p:root/p,root)
             self.assertEqual(outside.read_text(encoding="utf-8"),"outside")
 
-    @unittest.skipUnless(os.name=="nt","native Windows metadata")
-    def test_native_windows_handle_link_count(self):
+    def test_repeated_operations_and_stale_version(self):
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);file=root/"regular.md";file.write_text("test",encoding="utf-8")
-            self.assertEqual(documents.windows_link_count(file),1)
-            try: os.link(file,root/"second.md")
-            except OSError as error: self.skipTest(str(error))
-            self.assertEqual(documents.windows_link_count(file),2)
+            root=Path(d)
+            def run(**a): return call(a,lambda p:root/p,root)
+            path="repeated.md"
+            created=run(op="write",path=path,text="first\nsecond\n")
+            rev=created["version"]
+            for _ in range(20):
+                self.assertEqual(run(op="stat",path=path)["version"],rev)
+                self.assertEqual(run(op="read",path=path)["text"],"first\nsecond\n")
+                self.assertEqual(run(op="search",query=path)["items"],[{"path":path}])
+            updated=run(op="write",path=path,mode="patch",start_line=2,line_count=1,
+                        text="updated\n",expected_version=rev)
+            self.assertEqual(run(op="read",path=path)["text"],"first\nupdated\n")
+            with self.assertRaises(DocumentError) as stale:
+                run(op="delete",path=path,expected_version=rev)
+            self.assertEqual(stale.exception.code,"DOCUMENTS_CONFLICT")
+            self.assertTrue(run(op="delete",path=path,expected_version=updated["version"])["deleted"])
+            self.assertFalse((root/path).exists())
