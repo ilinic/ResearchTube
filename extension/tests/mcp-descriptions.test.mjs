@@ -23,10 +23,11 @@ const context = vm.createContext({
 vm.runInContext(bundle, context);
 const tools = JSON.parse(JSON.stringify(context.publicMcpTools()));
 assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
-for (const tool of tools) {
-  assert.ok(tool.description.trim(), tool.name + ' needs a description');
-  assert.ok(tool.description.length <= LIMIT, tool.name + ' exceeds the description budget');
-}
+const descriptionViolations = tools.flatMap(tool => {
+  if (typeof tool.description !== 'string' || !tool.description.trim()) return [`${tool.name}: missing description`];
+  return tool.description.length > LIMIT ? [`${tool.name}: ${tool.description.length}/${LIMIT}`] : [];
+});
+assert.deepEqual(descriptionViolations, [], `MCP description budget violations:\n${descriptionViolations.join('\n')}`);
 const byName = name => tools.find(t => t.name === name);
 for (const tool of [...browserToolDefinitions(), ...timerDefinitions({}, {}), storyboardDefinitions({}, {})[0]]) {
   assert.equal(byName(tool.name).description, tool.description, tool.name + ' source/bundle description');
