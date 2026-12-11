@@ -34,7 +34,9 @@ for (const tool of [...browserToolDefinitions(), ...timerDefinitions({}, {}), st
 const sourceFunction = source.slice(source.indexOf('function toolDefinitions()'), source.indexOf('\nfunction isPrivateMcpTool'));
 const sourceTools = vm.runInContext(sourceFunction + '; publicMcpTools()', context);
 assert.deepEqual(JSON.parse(JSON.stringify(sourceTools)), tools, 'source and shipped worker definitions must agree');
-assert.match(byName('media_show').description, /does not upload.*media_view/);
+assert.equal(byName('media_show'), undefined);
+assert.equal(byName('media_load_workspace_image'), undefined);
+assert.equal(byName('media_copy_workspace_path'), undefined);
 assert.match(byName('media_view').description, /Appends files to existing Composer/);
 assert.match(byName('media_view').description, /Finish the response/);
 assert.ok(byName('workspace_open_folder').inputSchema.properties.workspacePath, 'folder opening uses the public Workspace path convention');

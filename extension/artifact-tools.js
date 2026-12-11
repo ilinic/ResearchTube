@@ -6,7 +6,7 @@ export const WORKSPACE_ARGUMENT_NAMES = Object.freeze({
   workspace_list:{path:'workspacePath'},workspace_stat:{path:'workspacePath'},workspace_open_folder:{path:'workspacePath'},
   workspace_mkdir:{path:'workspacePath'},workspace_delete:{path:'workspacePath'},
   workspace_move:{source:'workspacePath',destination:'destinationWorkspacePath'},
-  media_probe:{path:'workspacePath'},media_show:{path:'workspacePath'},media_image_inspect:{path:'workspacePath'},
+  media_probe:{path:'workspacePath'},media_image_inspect:{path:'workspacePath'},
   media_capture_frame:{path:'workspacePath'},media_clip:{path:'workspacePath',outputDir:'outputWorkspaceDirectory'},
   media_image_crop:{path:'workspacePath',outputPath:'outputWorkspacePath'},
   media_capture_screen:{outputPath:'outputWorkspacePath'},camera_capture_frame:{targetPath:'outputWorkspacePath'},

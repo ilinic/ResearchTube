@@ -154,34 +154,9 @@ For `media_clip`, specify `outputFormat` when converting the whole file. With in
 
 Do not delete output directories as a generic fix. ResearchTube intentionally refuses silent overwrite. Choose a new output name/directory or move the existing file deliberately.
 
-## Blank media card, Refresh failure or Copy failure
+## Retired local media viewer
 
-First distinguish two layers:
-
-- the MCP widget is the conversation anchor;
-- the visible media is rendered by the ResearchTube extension-owned overlay.
-
-User checks:
-
-1. Confirm the current Extension is enabled and has permission on `chatgpt.com` and the ChatGPT sandbox origin declared in the manifest.
-2. Confirm `system_agent_status` reports a reachable Agent.
-3. Confirm the logical file still exists with `workspace_stat`.
-4. Call `media_show` again for that exact logical path in a new message.
-5. Open Chrome DevTools only if needed and copy ResearchTube-prefixed bridge messages, not unrelated page data.
-
-Filter the ChatGPT browser console by `ResearchTube` and keep messages from all frame contexts visible. Media diagnostics identify the widget build, its view/request IDs, notifications, each child-to-parent relay, viewer attachment, private worker resolution, local HTTP status, byte count, decode and loaded/error acknowledgment. The Extension worker logs its own version and resolution result in its service-worker console. Logs never include image bytes, Blob contents or the private media URL. There is no in-memory diagnostic history in the bridge; DOM scans only reprocess changed markers to avoid feedback loops and repetitive records. ResearchTube's active source logging uses console.info instead of console.error/console.warn. Browser-generated network/CSP errors and unexpected uncaught failures remain browser diagnostics.
-
-Copy in the media anchor uses the same nested-frame route as media display, with one notification per second until acknowledgment, bounded by the configured handshake timeout. A single action ID suppresses duplicate clipboard writes. If Copy reports that the media widget is not connected, inspect media-handshake logs first. Retrying Copy does not fetch the image or submit any files to the chat.
-
-If images work but audio/video never reach `viewer attached`, compare the widget and Extension versions in the console. A cached `ResearchTube image widget 2.2.58` uses a different notification for audio/video. The current Extension accepts both its local event and its JSON-RPC parent notification, and logs `cached audio/video widget adapted via=…`. If the notifications were lost, `cached media card found; verifying Workspace metadata` reports recovery from the known ResearchTube card DOM; the Agent confirms the logical file, kind and MIME before mounting a player. Repeated unchanged DOM does not poll the Agent. Replace the complete Extension folder, reload the Extension and reload the existing ChatGPT page to install the new content script; the compatibility path can use the existing conversation. Refresh MCP metadata to publish the new canonical resource URI for subsequent cards. If the compatibility log is absent, check sandbox-frame injection permissions. For new resource reads, the worker console prints `[ResearchTube media resource] extension=… widget=… requested=… current=…`; this distinguishes the packaged HTML being served from the template running in ChatGPT. A missing resource-read log means no new HTML was requested, not that media loading succeeded. Current templates and cached-DOM recovery use the configured handshake deadline; direct cached audio/video notifications use ten seconds.
-
-For images, video and audio, `[ResearchTube media]` console messages show the Extension version, origin/top-level state, view ID and transitions (`viewer attached`, `loaded`, `error`). Repeated `origin=null` lines alone do not prove failure. `viewer attached` confirms receipt only; `loaded` confirms an actual image or native audio/video metadata load. The widget retries notification every second, with a default ten-second connection/loading deadline. If it times out, click its Retry/Refresh control; a failed or blank viewer does not hide that control. Increase `mediaWidgetHandshakeTimeoutSeconds.value` in `agent/agent-config.json` if needed (integer 1–300). The next media_show call receives the changed value through tool-result metadata, even with a cached template; an existing loading attempt retains its original deadline. Existing Settings controls are unchanged.
-
-`Extension context invalidated` at `chrome.runtime.getURL()` means the page's old content script can no longer use the Extension runtime. This can occur after reloading, updating or disabling the Extension while ChatGPT stays open. Reload the affected ChatGPT tab after the Extension is available, then retry the image. This failure occurs before local image fetching; restarting the Agent does not replace the page script. The image bridge catches runtime failures, logs once with console.info, disconnects its observers/listeners and removes its own overlays. It does not reload the user's tab or modify ChatGPT content automatically.
-
-If no image viewer attaches, check Extension permissions on the sandbox subdomain/opaque descendant as well as `chatgpt.com`. If it attaches but never loads, inspect the top ChatGPT console for `viewer stage=` records. The exact bound viewer relays only allowlisted stages and small numeric/boolean details; at most 30 diagnostic records are accepted per attempt. A timeout logs the last received stage. `viewer document loaded` alone does not prove the script ran; `viewer script ready`, local HTTP status, byte count and decode stages distinguish these failures. Image readiness must not wait for a paint callback while the parent keeps the viewer hidden. The viewer's own console still contains its original diagnostics. `media-viewer.html` must load the packaged `media-viewer.js`; inline Extension scripts cannot run. A `NameError` for `headers` in the Agent media GET route is an Agent request-parser defect: the handler must receive parsed headers along with the method/path/body. It is not evidence that the request was blocked before reaching the Agent. The image viewer uses Extension fetch plus a Blob URL to avoid an HTTP URL in the image element. Test the known small image, then an MP4 containing H.264/AAC and a supported small audio file. Audio/video elements must use `chrome-extension://…/_researchtube/workspace-media`, not an HTTP loopback URL. In the Extension worker, `media response` with status 206 confirms a streamed byte range; status 416 is an unsatisfiable range. A 403 response means the request did not identify the packaged viewer. An unsupported codec produces a short native-media error and leaves Retry available. Refresh stops prior playback; no autoplay is requested.
-
-`Copy workspace path` must copy only a logical path such as `captures/frame.png`. If it copies a physical path, stop and report a privacy-contract defect.
+The local playback widget was removed. Attach existing Workspace media with `media_view` if ChatGPT needs the file; older local playback cards are no longer supported.
 
 ## Google Translate TTS
 
@@ -330,7 +305,7 @@ Ask ChatGPT to call `system_get_diagnostics` for recent errors (20 by default, m
 
 ## Single-file sharing and renamed attachment tools
 
-Use `media_view` to upload any selected Workspace file type to the invoking ChatGPT conversation; inspect/cancel it with `media_view_status` and `media_view_cancel`. These replace the old attachment tool names. Refresh the ResearchTube MCP catalog after upgrading. Saved availability choices migrate automatically. ResearchTube does not filter extensions, but count/size limits and ChatGPT upload support still apply. `media_show` remains the explicit local image/audio/video player.
+Use `media_view` to upload any selected Workspace file type to the invoking ChatGPT conversation; inspect/cancel it with `media_view_status` and `media_view_cancel`. These replace the old attachment tool names. Refresh the ResearchTube MCP catalog after upgrading. Saved availability choices migrate automatically. ResearchTube does not filter extensions, but count/size limits and ChatGPT upload support still apply.
 
 For a single-file public share, call `online_share_start` with `workspacePath`; omit folder categories. Its active response has `fileTypes: []` and `publicFileUrl`. A folder share uses `workspaceDirectory`, nonempty `fileTypes` and `publicBaseUrl`. Older Extensions incorrectly rejected the single-file response even after the tunnel started. Update the Extension before retrying. An active tunnel and successful GET/HEAD are separate from whether an external image consumer accepts the link.
 

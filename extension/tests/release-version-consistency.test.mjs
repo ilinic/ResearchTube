@@ -5,14 +5,13 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 
-const [manifestText, packageText, lockText, source, bundle, agent, widget] = await Promise.all([
+const [manifestText, packageText, lockText, source, bundle, agent] = await Promise.all([
   readFile(new URL("../manifest.json", import.meta.url), "utf8"),
   readFile(new URL("../package.json", import.meta.url), "utf8"),
   readFile(new URL("../package-lock.json", import.meta.url), "utf8"),
   readFile(new URL("../background.js", import.meta.url), "utf8"),
   readFile(new URL("../dist/background.js", import.meta.url), "utf8"),
-  readFile(new URL("../../agent/researchtube_agent.py", import.meta.url), "utf8"),
-  readFile(new URL("../ui/capture-frame-widget-v30.html", import.meta.url), "utf8")
+  readFile(new URL("../../agent/researchtube_agent.py", import.meta.url), "utf8")
 ]);
 const manifest = JSON.parse(manifestText);
 const sourceExtension = source.match(/const EXTENSION_VERSION = ([^;]+);/)?.[1];
@@ -29,8 +28,6 @@ for (const version of [manifest.version, "9.8.7"]) {
   assert.equal(vm.runInNewContext(bundleExtension, { chrome: { runtime: { getManifest: () => ({ version }) } } }), version,
     "a manifest-only update must take effect without rebundling a version literal");
 }
-assert.equal(widget.match(/const WIDGET_VERSION = "([^"]+)";/)?.[1], "__EXTENSION_VERSION__", "worker stamps the media widget version");
-assert.equal(widget.match(/data-researchtube-media-widget="([^"]+)"/)?.[1], "__EXTENSION_VERSION__", "worker stamps the media widget marker");
 const packageVersion = JSON.parse(packageText).version;
 const lock = JSON.parse(lockText);
 assert.equal(packageVersion, manifest.version, "package metadata is derived from manifest");

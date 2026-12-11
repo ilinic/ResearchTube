@@ -90,14 +90,13 @@ Inspect, capture, cut and convert media, then view or share the results in chat.
 | **Crop a workspace image** | Save a selected rectangular area of an image as a new picture. |
 | **Inspect workspace image metadata** | Check an image's format, dimensions and file size. |
 | **Inspect a workspace media file** | Discover a video's or audio file's duration, tracks, resolution, formats and other media details. |
-| **Show workspace media in chat** | Display an image, video or audio player in chat for you to view or play. |
 | **Cancel artifact task** | Stop an ongoing media creation task or its pending chat delivery, keeping files already saved. |
 | **Check artifact task** | Follow a media task from creation through any requested delivery, and see progress and results. |
 | **Send workspace files to the current chat** | Attach selected local files to your current conversation so ChatGPT can work with them. |
 | **Cancel sending files to chat** | Stop a queued or ongoing file delivery before it is sent. |
 | **Check sending files to chat** | Follow file attachment and submission, including any waiting period before sending. |
 
-Viewing media in a player and giving it to ChatGPT for analysis are separate actions: ask to **attach the file** when you want ChatGPT to inspect its contents.
+Ask to **attach the file** when you want ChatGPT to inspect its contents.
 
 ## Visual Maps
 

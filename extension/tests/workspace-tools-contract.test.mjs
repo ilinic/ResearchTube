@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 
 const background = await readFile(new URL("../background.js", import.meta.url), "utf8");
 
-for (const tool of ["system_agent_status", "workspace_list", "workspace_stat", "workspace_open_folder", "workspace_mkdir", "workspace_move", "workspace_delete", "online_share_start", "online_share_status", "online_share_stop", "media_probe", "media_clip", "media_clip_get_task", "media_clip_cancel_task", "media_capture_frame", "media_capture_frame_get_task", "media_capture_frame_task_diagnostics", "media_capture_frame_cancel_task", "visual_map_create", "visual_map_get_task", "visual_map_cancel_task", "camera_list", "camera_capture_frame", "camera_record_video", "camera_record_audio", "camera_record_status", "camera_record_stop", "media_capture_screen", "media_image_crop", "media_show", "media_image_inspect", "clipboard_status", "clipboard_get", "clipboard_set", "media_load_workspace_image", "media_copy_workspace_path"]) {
+for (const tool of ["system_agent_status", "workspace_list", "workspace_stat", "workspace_open_folder", "workspace_mkdir", "workspace_move", "workspace_delete", "online_share_start", "online_share_status", "online_share_stop", "media_probe", "media_clip", "media_clip_get_task", "media_clip_cancel_task", "media_capture_frame", "media_capture_frame_get_task", "media_capture_frame_task_diagnostics", "media_capture_frame_cancel_task", "visual_map_create", "visual_map_get_task", "visual_map_cancel_task", "camera_list", "camera_capture_frame", "camera_record_video", "camera_record_audio", "camera_record_status", "camera_record_stop", "media_capture_screen", "media_image_crop", "media_image_inspect", "clipboard_status", "clipboard_get", "clipboard_set"]) {
   assert.match(background, new RegExp(`name: "${tool}"`), `${tool} must be published in tools/list`);
 }
 for (const tool of ["system_speech_list_voices", "system_speech_speak", "system_speech_status", "system_speech_cancel"]) {
@@ -119,12 +119,9 @@ assert.match(background, /source.*destination.*never overwrites/s);
 assert.match(background, /Nonempty directories are refused/);
 assert.match(background, /ffprobeFileSizeBytes/);
 assert.match(background, /Preserves metadata tags/);
-assert.match(background, /CAPTURE_FRAME_WIDGET_URI/);
 assert.match(background, /resources\/read/);
 assert.match(background, /text\/html;profile=mcp-app/);
 assert.doesNotMatch(background, /captureFrameImageBase64/);
-assert.match(background, /localAgentImageUrl/, "the widget must keep image bytes out of MCP metadata");
-assert.match(background, /\$\{port\}\/\$\{encodedWorkspacePath\}/, "local image URL must place the logical workspace path directly after the Agent port");
 assert.doesNotMatch(background, /widget-image\?path=/, "the local image URL must not use a query-string path parameter");
 assert.match(background, /mcpToolPreferences/, "tool availability must be persisted by exact MCP tool name");
 assert.match(background, /newToolsEnabledByDefault/, "new MCP tools must have a configurable default state");
@@ -132,18 +129,10 @@ assert.match(background, /TOOL_DISABLED/, "a stale ChatGPT tool schema must rece
 assert.match(background, /working: \{ text: "\?", color: \[0, 0, 0, 0\]/, "ordinary MCP work must use a transparent question-mark badge");
 assert.doesNotMatch(background, /researchtube-busy-/, "ordinary MCP work must retain the original toolbar icon");
 assert.match(background, /state === "working" && cameraRecordingBadgeKind/, "a camera recording badge must take precedence over the general MCP hourglass");
-assert.match(background, /No automatic media viewer is created by artifact tools/);
-assert.match(background, /No automatic media viewer is created by artifact tools/, "creation tools must keep media presentation separate from file delivery");
-assert.match(background, /After a successful result, call media_show/, "showInChat must route presentation through the dedicated display tool");
-assert.match(background, /Call once per requested display; a successful result already shows the card/, "the display tool must prevent duplicate retries");
-assert.match(background, /text: "Workspace media shown\."/, "the display tool must return an explicit compact success result to the model");
 assert.match(background, /Validate a Workspace PNG\/JPEG\/WebP/, "image inspection must be distinct from generic workspace stat");
-assert.equal((background.match(/"openai\/outputTemplate": CAPTURE_FRAME_WIDGET_URI/g) || []).length, 1, "only the explicit workspace-image display tool may declare the widget template");
 assert.doesNotMatch(background, /researchtube_copy_capture_frame_image/);
 assert.doesNotMatch(background, /researchtube_download_capture_frame/);
 assert.doesNotMatch(background, /chrome\.downloads\.download/);
-assert.match(background, /chrome\.offscreen\.createDocument/);
-assert.match(background, /capture-frame-offscreen\.html/);
 assert.match(background, /Extract frames to captures\//, "batch frame extraction must save files in Workspace without automatic display");
 assert.match(background, /name: "media_capture_frame_task_diagnostics"/, "failed YouTube frame batches must expose bounded diagnostics");
 assert.match(background, /failedSection/, "failed YouTube frame batches must identify the failed partial section");
@@ -169,3 +158,7 @@ assert.doesNotMatch(background, /name: "youtube_get_download_formats"/);
 assert.match(background, /status: "rejected"/, "expected input and state errors must be ordinary structured results");
 assert.match(background, /isError: false/, "expected input and state errors must not be raised as MCP errors");
 console.log("workspace tools contract: ok");
+
+assert.doesNotMatch(background, /name: "(media_show|media_load_workspace_image|media_copy_workspace_path)"/);
+assert.doesNotMatch(background, /CAPTURE_FRAME_WIDGET_URI|createMediaStreamHandler/);
+assert.match(background, /name: "media_view"/);

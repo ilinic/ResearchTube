@@ -25,7 +25,7 @@ The last four tools now use the same public task lifecycle as the others, even w
 - Chat delivery always appends to the existing Composer and sends its text and attachments together with the new files. There is no Composer policy parameter. Text edits and extra attachments do not stop Send. Delivery verifies a minimum visible count: existing cards plus new files; same-count replacements are allowed.
 - `sendDelaySeconds` defaults to zero. Positive values pause after the files are accepted in Composer. Readiness is still checked separately. The current-chat task reports `sendNotBefore` in UTC and `remainingSeconds` during `waitingToSend`.
 
-`addToChat` supplies actual file attachments to ChatGPT. `media_show` displays a local viewer and does not supply visual input. Do not call `media_view` again for outputs whose creation task already requested delivery.
+`addToChat` supplies actual file attachments to ChatGPT. Do not call `media_view` again for outputs whose creation task already requested delivery.
 
 For speech, `addToChat` requires `outputMode: file` or `both`; speakers-only is rejected before starting work. Clipboard text may complete locally with the default flag; with `addToChat: true`, creation completes but delivery fails with `MEDIA_ARTIFACT_NO_FILES`. Text is never submitted implicitly.
 
@@ -72,7 +72,7 @@ The Extension persists bounded supervisor metadata. Suspension resumes known nat
 
 Public tools use `workspacePath` for the existing source/selected file (also a selected directory in Workspace operations). Optional destinations use `outputWorkspacePath`; batch output folders use `outputWorkspaceDirectory`. Move uses `workspacePath` and `destinationWorkspacePath`. Sharing distinguishes `workspacePath` (one file), `workspaceDirectory` (folder) and `probeWorkspacePath` (probe image).
 
-Old public names such as `path`, `targetPath`, `outputPath`, `outputDir`, `source`, `destination`, `file` and `folder` are rejected with the canonical replacement. Private Agent requests retain their independently validated native names; this is an MCP-boundary translation, not permission to use host paths. Private viewer actions retain their existing contract so the working media viewer is unaffected.
+Old public names such as `path`, `targetPath`, `outputPath`, `outputDir`, `source`, `destination`, `file` and `folder` are rejected with the canonical replacement. Private Agent requests retain their independently validated native names; this is an MCP-boundary translation, not permission to use host paths.
 
 Sources: `extension/artifact-tasks.js`, `extension/artifact-tools.js`, `extension/background.js`, and the native producer modules.
 

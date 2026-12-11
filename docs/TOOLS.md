@@ -65,7 +65,7 @@ Timers live only in Agent memory. Optional `tabId` enables an idle-only completi
 - Workspace paths are logical `/`-separated paths, never physical paths.
 - Creation tools do not overwrite existing files silently.
 - Long operations return a task ID. Poll the matching status tool no faster than `pollIntervalMs`.
-- Local media is shown only through an explicit `media_show` call unless a tool description states otherwise.
+- Attach local media using `media_view` or a creation tool's `addToChat:true` option.
 
 ## Custom Tools
 
@@ -128,13 +128,11 @@ by each custom package group with its manifest `groupTitle`. See [Custom Tools](
 | `media_capture_frame_cancel_task` | Cancels frame extraction and preserves completed frames. |
 | `media_capture_screen` | Captures the complete virtual desktop or an explicit global `x`, `y`, `width`, `height` region. |
 | `media_image_crop` | Writes a rectangular crop from an existing PNG, JPEG or WebP source. |
-| `media_show` | Displays image, video or audio through the Extension-owned viewer; native audio/video playback and seeking stream through byte ranges. It does not upload attachments or autoplay. |
 | `media_view` | Queues selected Workspace files of any type for upload and Send in the ChatGPT conversation that invoked the tool. Uses independent configured count and per-file size limits. |
 | `media_view_status` | Reports phase, approximate percentage, submitted files and oversized skipped files. Polling is allowed in the initiating turn; actual Send may require finishing the response. |
 | `media_view_cancel` | Cancels queued or working delivery before Send commits, including waitingToSend; leaves Composer contents untouched. |
 | `media_image_inspect` | Verifies image format, dimensions and byte size without returning image bytes. |
 
-`media_load_workspace_image` and `media_copy_workspace_path` are private widget actions. They are not normal public tools and do not appear in Settings.
 
 ## Visual Maps
 
