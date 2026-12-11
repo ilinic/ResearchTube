@@ -51,6 +51,9 @@ Find and organize files in ResearchTube's local working folder.
 | **Move or rename a ResearchTube workspace item** | Rename a file or folder, or move it within your Workspace without replacing an existing item. |
 | **Inspect a ResearchTube workspace file or directory** | Check an item's size, type and last modification time. |
 
+| **My Documents: Run command** | Start and monitor local scripts and commands in Documents. |
+| **My Documents: HTTP request** | Call HTTPS APIs with locally resolved credentials. |
+
 ## Browser Agent
 
 Research several websites and ChatGPT conversations from any saved ChatGPT tab in a Chrome group. Drag ordinary sites or other chats into the group and remove or close them while working. Every grouped chat can use Site tools independently and may be read or interacted with by another grouped chat. Images and files arrive in the initiating chat; closing a tab cancels only work involving it.

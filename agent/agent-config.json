@@ -1,4 +1,7 @@
 {
+  "documentsCommandMaxSeconds": {"value": 86400, "comment": "Maximum local command runtime in seconds (1–86400)."},
+  "documentsHttpMaxSeconds": {"value": 15, "comment": "Maximum HTTP request timeout in seconds (1–15)."},
+  "documentsHttpAllowedHosts": {"value": [], "comment": "Optional exact HTTPS host allowlist; empty permits public hosts. Redirects are not followed."},
   "reliabilityRetentionSeconds": {"value": 3600, "comment": "Detailed trace retention (60–86400 seconds); disk cap remains a safety ceiling. Restart Agent."},
   "reliabilityDiskMiB": {"value": 64, "comment": "Trace and export disk budget (16–64 MiB). Restart Agent."},
   "sqlOutboxMiB": {"value": 64, "comment": "Maximum logical durable SQL outbox payload (1–256 MiB), separate from trace. Restart Agent."},

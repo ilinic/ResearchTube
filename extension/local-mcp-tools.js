@@ -85,6 +85,6 @@ export function validateLocalArguments(schema, value) {
   if (typeof value === "string") return value.length >= (schema.minLength || 0) && value.length <= (schema.maxLength ?? 100000) && (!schema.pattern || new RegExp(schema.pattern).test(value));
   if (typeof value === "number") return Number.isFinite(value) && value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
   if (Array.isArray(value)) return value.length <= (schema.maxItems ?? 10000) && value.every(item => validateLocalArguments(schema.items || {}, item));
-  if (typeof value === "object") return (schema.required || []).every(k => Object.hasOwn(value, k)) && Object.keys(value).every(k => Object.hasOwn(schema.properties || {}, k) && validateLocalArguments(schema.properties[k], value[k]));
+  if (typeof value === "object") return (schema.required || []).every(k => Object.hasOwn(value, k)) && Object.keys(value).every(k => Object.hasOwn(schema.properties || {}, k) ? validateLocalArguments(schema.properties[k], value[k]) : typeof schema.additionalProperties === "object" && schema.additionalProperties !== null && validateLocalArguments(schema.additionalProperties, value[k]));
   return true;
 }

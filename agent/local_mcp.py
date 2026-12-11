@@ -36,7 +36,7 @@ except ImportError:
     import agent_plans
 PLAN_PUBLIC = agent_plans.READS|agent_plans.WRITES
 PLAN_PRIVATE = agent_plans.PRIVATE_READS|agent_plans.PRIVATE_WRITES
-MEMORY_TOOLS = MEMORY_TOOLS|PLAN_PUBLIC|{"documents"}
+MEMORY_TOOLS = MEMORY_TOOLS|PLAN_PUBLIC|{"documents","documents_run_command","documents_http_request"}
 BROWSER_TOOLS = frozenset(("site_open", "site_interact", "site_list_tabs", "site_read", "site_get_children", "site_get_node", "site_get_text", "site_get_images", "site_get_files", "site_files_status", "site_files_cancel"))
 CATALOG = json.loads(CATALOG_JSON)
 CORE_OPERATIONS = {"skill":{"list":"skill_list","read":"skill_read","create":"skill_create","update":"skill_update","history":"skill_history"},"memory":{"append":"memory_append","read":"memory_read","get":"memory_get","set":"memory_set"},"database":{"query":"db_query","submit":"db_outbox_submit","status":"db_outbox_status","list":"db_outbox_list","ack":"db_outbox_ack"}}
@@ -118,7 +118,8 @@ def normalized(schema, value, *, project=False):
         properties = schema.get("properties", {})
         if any(key not in value for key in schema.get("required", [])) or not project and schema.get("additionalProperties") is False and set(value) - set(properties):
             raise LocalError("INVALID_ARGUMENT", "Object fields do not match the tool schema.")
-        return {key: normalized(properties[key], item, project=project) for key, item in value.items() if key in properties}
+        additional = schema.get("additionalProperties")
+        return {key: normalized(properties[key] if key in properties else additional, item, project=project) for key, item in value.items() if key in properties or isinstance(additional, dict)}
     return value
 
 

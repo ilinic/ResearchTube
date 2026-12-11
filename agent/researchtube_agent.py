@@ -48,8 +48,8 @@ except ImportError:
     from task_history import TaskHistory
     from browser_resources import save_browser_resource
 
-AGENT_VERSION = "2.8.26"
-INTERFACE_VERSION = 98
+AGENT_VERSION = "2.8.27"
+INTERFACE_VERSION = 99
 DEFAULT_PORT = 17843
 MAX_REQUEST_BODY_BYTES = 64 * 1024
 MAX_GOOGLE_TRANSLATE_AUDIO_BYTES = 16 * 1024 * 1024
@@ -1114,11 +1114,12 @@ class WorkspacePathResolver:
 
 
 try:
-    from . import scheduled_memory, reliability, documents
+    from . import scheduled_memory, reliability, documents, documents_execution
 except ImportError:
     import scheduled_memory
     import reliability
     import documents
+    import documents_execution
 
 
 def memory_path(logical):
@@ -1137,6 +1138,10 @@ async def memory_tool_call(name, arguments):
     try:
         if name == "documents":
             value = await asyncio.to_thread(documents.call, arguments, lambda path: WorkspacePathResolver().resolve_destination(path,field_name="workspacePath",error_code="WORKSPACE_PATH_INVALID").physical_path)
+        elif name == "documents_run_command":
+            value = await asyncio.to_thread(documents_execution.command_call, arguments, read_agent_config())
+        elif name == "documents_http_request":
+            value = await asyncio.to_thread(documents_execution.http_call, arguments, read_agent_config())
         elif name == "system_get_trace":
             value = await asyncio.to_thread(reliability.TRACE.query, arguments)
         elif name == "system_export_trace":
@@ -6664,6 +6669,7 @@ async def serve(port: int, on_started: Callable[[], None] | None = None) -> None
         async with PUBLIC_SHARE_LOCK:
             await stop_public_share_unlocked()
         await LOCAL_MCP.shutdown()
+        await asyncio.to_thread(documents_execution.shutdown)
         await CAPTURE_FRAME_TASKS.shutdown()
         await MEDIA_CLIP_TASKS.shutdown()
         await SPEECH_TASKS.shutdown()
