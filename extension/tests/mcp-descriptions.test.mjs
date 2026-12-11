@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { browserToolDefinitions } from '../browser-tools.js';
 import { storyboardDefinitions, normalizeStoryboardResult } from '../storyboards.js';
 import { timerDefinitions } from '../timers.js';
+import { CORE_OPERATIONS, CORE_LEGACY_NAMES, compactCoreDefinitions } from '../core-tools.js';
 import { assertSchema } from './fixtures/schema-check.mjs';
 
 const LIMIT = 600; // Built-in top-level MCP descriptions; custom authors own their text.
@@ -29,7 +30,7 @@ const descriptionViolations = tools.flatMap(tool => {
 });
 assert.deepEqual(descriptionViolations, [], `MCP description budget violations:\n${descriptionViolations.join('\n')}`);
 const byName = name => tools.find(t => t.name === name);
-for (const tool of [...browserToolDefinitions(), ...timerDefinitions({}, {}), storyboardDefinitions({}, {})[0]]) {
+for (const tool of [...browserToolDefinitions(), storyboardDefinitions({}, {})[0]]) {
   assert.equal(byName(tool.name).description, tool.description, tool.name + ' source/bundle description');
 }
 const sourceFunction = source.slice(source.indexOf('function toolDefinitions()'), source.indexOf('\nfunction isPrivateMcpTool'));
@@ -65,7 +66,22 @@ for (const name of ['site_get_images', 'site_get_files']) {
   assert.ok(!Object.hasOwn(tool.inputSchema.properties, 'url'));
   assert.ok(!Object.hasOwn(tool.inputSchema.properties, 'chatId'));
 }
-assert.match(byName('timer_start').description, /persistent repeating timer/);
+for (const [name, operations] of Object.entries(CORE_OPERATIONS)) {
+  const tool = byName(name);
+  assert.ok(tool, name + ' compact public tool');
+  assert.deepEqual(tool.inputSchema.properties.op.enum, Object.keys(operations));
+  assert.ok(tool.inputSchema.required.includes('op'));
+}
+for (const name of CORE_LEGACY_NAMES) assert.equal(byName(name), undefined, name + ' must remain internal');
+const timer = byName('timer');
+assert.match(timer.description, /persistent repeating/i);
+assert.match(timer.description, /cancel to stop/i);
+const internal = JSON.parse(JSON.stringify(context.toolDefinitions()));
+for (const tool of timerDefinitions({}, {})) {
+  assert.equal(internal.find(t => t.name === tool.name).description, tool.description);
+}
+const expectedCompact = compactCoreDefinitions(internal);
+for (const tool of expectedCompact) assert.deepEqual(byName(tool.name), tool, tool.name + ' compact schema');
 for (const tool of tools.filter(t => t.inputSchema.properties?.addToChat && !['site_get_images', 'site_get_files'].includes(t.name))) {
   assert.match(tool.description, /asynchronous.*creation.data/);
   assert.match(tool.description, /media_task_status.*media_task_cancel/);
