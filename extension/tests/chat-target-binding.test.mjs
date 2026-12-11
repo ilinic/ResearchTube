@@ -4,7 +4,6 @@ import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 const bundle=await readFile(new URL('../dist/background.js',import.meta.url),'utf8');
 const widget=await readFile(new URL('../ui/chat-target-v1.html',import.meta.url),'utf8');
-const mediaWidget=await readFile(new URL('../ui/capture-frame-widget-v30.html',import.meta.url),'utf8');
 const bridge=await readFile(new URL('../chatgpt-chat-target-bridge.js',import.meta.url),'utf8');
 const manifest=JSON.parse(await readFile(new URL('../manifest.json',import.meta.url),'utf8'));
 const script=manifest.content_scripts.find(item=>item.js.includes('chatgpt-chat-target-bridge.js'));
@@ -43,7 +42,7 @@ function worker({initialStorage={},initialNow=Date.now()}={}) {
  context.resolveLibraryStoreFiles=async files=>({localPaths:['/private/report.pdf'],submittedFiles:files,skippedFiles:[]});
  context.cdpAttachFilesNow=async (_paths,options)=>{await context.requireCurrentChatTarget(options.currentChatTarget);mutations.push({...options.currentChatTarget});};
  context.cdpErrorLog=()=>{};
- context.fetch=async path=>({ok:true,text:async()=>path.includes('chat-target')?widget:mediaWidget});
+ context.fetch=async path=>({ok:path.includes('chat-target'),text:async()=>widget});
  return {context,tabs,storage,alarms,mutations,queries,logs,now:()=>now,advance(ms){now+=ms;},
   receive:(message,sender)=>new Promise(resolve=>{assert.equal(listener(message,sender,resolve),true);}),
   start:async()=>{
@@ -150,14 +149,13 @@ for(const uri of ['ui://researchtube/chat-target-v4.html','ui://researchtube/cha
  assert.equal(retained.result.contents[0].uri,uri);
  assert.equal(retained.result.contents[0].text,widget,'retained descriptors also receive the corrected handshake');
 }
-const mediaResource=resources.result.resources.find(item=>item.uri!==tool._meta.ui.resourceUri);
-assert.equal((await current.context.readMcpResource(4,mediaResource.uri)).result.contents[0]._meta.ui.prefersBorder,true,'media_show remains a visible viewer');
+assert.deepEqual(Array.from(resources.result.resources, item=>item.uri),[tool._meta.ui.resourceUri]);
+assert.equal((await current.context.readMcpResource(4,'ui://researchtube/capture-frame-v56.html')).error.code,-32602,'retired viewer resource must not be served');
 
 // A visible compact row uses documented sizing; media presentation is separate.
 assert.equal(resource.result.contents[0]._meta.ui.prefersBorder,false);
 assert.equal(resource.result.contents[0]._meta['openai/widgetPrefersBorder'],false);
 assert.deepEqual(JSON.parse(JSON.stringify(resource.result.contents[0]._meta['openai/ui'])),{availableDisplayModes:['inline']});
-assert.equal((await current.context.readMcpResource(5,mediaResource.uri)).result.contents[0]._meta['openai/ui'],undefined,'media viewer display modes remain unchanged');
 assert.match(widget,/<body><span class="brand">ResearchTube<\/span>/);
 assert.match(widget,/id="status" role="status">Adding files to chat…/);
 assert.match(widget,/html,body\{height:32px;margin:0;padding:0/);

@@ -9,8 +9,8 @@ import { webcrypto } from "node:crypto";
 import { resolveChatComposer, chatComposerPageExpression, chatComposerAttachmentNamesMatch, inspectChatComposer, clickChatComposerAttachmentRemoval, resetChatComposerFileInputs, installChatComposerGuard, readChatComposerGuard, disposeChatComposerGuard, authorizeChatComposerText } from "../chat-composer.js";
 
 const source = await readFile(new URL("../background.js", import.meta.url), "utf8");
-for (const name of ["media_show", "media_view", "media_view_status", "media_view_cancel"]) assert.match(source, new RegExp(`name: "${name}"`));
-assert.doesNotMatch(source, /name: "media_image_show"/);
+for (const name of ["media_view", "media_view_status", "media_view_cancel"]) assert.match(source, new RegExp(`name: "${name}"`));
+assert.doesNotMatch(source, /name: "media_(?:image_)?show"/);
 const section = (start, end) => {
   const first = source.indexOf(start);
   const last = source.indexOf(end, first);

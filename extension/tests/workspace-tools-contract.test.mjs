@@ -21,7 +21,7 @@ assert.match(background, /"\/tasks\/capture-frame"/);
 assert.match(background, /"\/tasks\/media-clip"/);
 assert.match(background, /"\/media\/image-crop"/);
 assert.doesNotMatch(background, /"\/media\/workspace-image"/);
-assert.match(background, /"\/media\/workspace-image-info"/, "the widget must obtain bounded metadata without image bytes");
+assert.doesNotMatch(background, /"\/media\/workspace-image-info"/, "retired viewer metadata route must not be used by the Extension");
 for (const tool of ["youtube_download_get_formats", "youtube_download_get_task", "youtube_download_task_diagnostics", "youtube_download_cancel_task"]) {
   assert.match(background, new RegExp(`name: "${tool}"`), `${tool} must be published in tools/list`);
 }

@@ -83,5 +83,5 @@ assert.doesNotMatch(libraryAttachmentFlow, /Input\.insertText/, "the Library flo
 assert.doesNotMatch(prototype, /document\.execCommand\('insertText'/);
 assert.doesNotMatch(prototype, /uploadFile|DataTransfer|dragstart|ImageContent/);
 assert.doesNotMatch(background, /chatgpt-service-tab\.png|setServiceTabFavicon|researchtube-service-favicon|favIconUrl/);
-assert.deepEqual(parsedManifest.web_accessible_resources, [{ resources: ["media-viewer.html"], matches: ["https://chatgpt.com/*", "https://web-sandbox.oaiusercontent.com/*"] }], "only the local media viewer may be exposed to the ChatGPT card and its sandbox");
+assert.ok(!(parsedManifest.web_accessible_resources ?? []).some(entry => entry.resources.includes("media-viewer.html")), "retired viewer must not be exposed");
 console.log("CDP service-tab prototype: ok");
