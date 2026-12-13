@@ -46,6 +46,8 @@ A small group-state marker in the Extension's isolated page world survives servi
 
 `tab-automation.js` supplies a shared queue per physical tab. Work in different tabs can proceed independently. Page input, Composer messages and file delivery in one tab are serialized. Resource extraction releases its source queue before waiting for the receiving chat, preventing cross-chat delivery deadlocks. Temporary file/Composer operations borrow debugger leases and cannot detach a retained page connection.
 
+`site_close_tabs` accepts 1–20 distinct exact `tabIds` from `site_list_tabs`. It rechecks the initiating chat and live group membership before each close. ChatGPT, protected, pinned, navigating and external tabs, and tabs with active resource tasks, are skipped. The receipt distinguishes confirmed closures, skipped tabs and unknown Chrome outcomes; refresh the roster before retrying unknown outcomes. No other tabs are affected.
+
 `site_files_status` and `site_files_cancel` operate on tasks in the caller's current group. Each task retains its original initiating conversation and destination. History remains worker-local. `site_session_status` and `site_session_stop` are available to any grouped saved chat; Stop cancels group page/file work and preserves tabs, files and drafts. Explicit `system_get_chat_context` with `resumeGroup: true` from any grouped saved chat resumes it; status reads and worker recovery do not undo Stop.
 
 ## Observation and navigation

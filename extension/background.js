@@ -3735,6 +3735,7 @@ const browserAgent = createBrowserAgent({
   createSiteTab: windowId => chrome.tabs.create({...(windowId == null ? {} : {windowId}),url:"about:blank",active:false}),
   addSiteTab: (tabId,groupId) => chrome.tabs.group({tabIds:[tabId],groupId}),
   navigateSiteTab: (tabId,url) => chrome.tabs.update(tabId,{url}),
+  closeSiteTab: tabId => chrome.tabs.remove(tabId),
   getTab: tabId => chrome.tabs.get(tabId),
   duplicateTab: tabId => chrome.tabs.duplicate(tabId),
   restoreSource: tabId => chrome.tabs.update(tabId, { active: true }),

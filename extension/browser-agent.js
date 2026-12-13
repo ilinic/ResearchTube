@@ -685,6 +685,33 @@ export function createBrowserAgent(host) {
       return name === "site_files_status" ? publicTask(task) : { cancelled: cancelTask(task), task: publicTask(task) };
     }
     if (name === "site_session_stop") return { chatTabId: input.chatTabId, group: await stopGroup(group, input.chatTabId) };
+    if (name === "site_close_tabs") {
+      await groups.check(group, input.chatTabId, caller.chatPath);
+      if (group.groupId < 0) throw browserError("BROWSER_READ_ONLY", "Closing tabs requires an actual Chrome group.");
+      const results = [];
+      for (const tabId of input.tabIds) {
+        const result = await queue(tabId, async () => {
+          await cloudGuard?.();
+          await groups.check(group, input.chatTabId, caller.chatPath);
+          const skip = (code, message) => ({ tabId, status: "skipped", error: { code, message } });
+          const live = await host.getTab(tabId).catch(() => null);
+          if (!live) return skip("TAB_CLOSED", "The selected tab is already absent or unavailable.");
+          if (tabScopeKey(live) !== group.groupId) return skip("TAB_LEFT_GROUP", "The selected tab is outside the current group.");
+          if (tabId === input.chatTabId || protectedChat(live) || !/^https?:\\/\\//.test(live.url || "") || live.pendingUrl || live.pinned) return skip("BROWSER_READ_ONLY", "ChatGPT, protected, pinned or navigating tabs cannot be closed.");
+          if ([...tasks.values()].some(task => task.tabId === tabId && !TERMINAL.has(task.status))) return skip("BROWSER_BUSY", "The selected tab has an active resource task.");
+          cloudGuard?.assertLive?.();
+          try {
+            await host.closeSiteTab(tabId);
+            return { tabId, status: "closed", error: null };
+          } catch {
+            return { tabId, status: "unknown", error: { code: "BROWSER_OUTCOME_UNKNOWN", message: "Chrome did not confirm closure. Refresh site_list_tabs before retrying." } };
+          }
+        });
+        results.push(result);
+      }
+      await groups.refresh(group);
+      return { chatTabId: input.chatTabId, group: groups.project(group, input.chatTabId), results };
+    }
     await groups.check(group, input.chatTabId, caller.chatPath);
     const selected = await host.getTab(input.tabId).catch(() => { throw browserError("TAB_CLOSED", "The selected tab closed."); });
     const external = tabScopeKey(selected) !== group.groupId;

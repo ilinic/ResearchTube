@@ -81,6 +81,28 @@ await f.run('site_read');
 await f.run('site_session_stop');assert.equal((await f.run('site_session_status')).group.state,'stopped');
 assert.equal(f.tabs.size,3);await assert.rejects(f.run('site_read'),{code:'BROWSER_SESSION_STOPPED'});
 
+// Closing is limited to explicit ordinary site IDs in the current group.
+const closing=fixture();await closing.agent.start(10);
+closing.host.closeSiteTab=async id=>{closing.tabs.delete(id);};
+closing.tabs.set(31,{id:31,url:'https://site.test/second',groupId:100});
+closing.tabs.set(32,{id:32,url:'https://chatgpt.com/c/other',groupId:100});
+closing.tabs.set(33,{id:33,url:'https://site.test/external',groupId:999});
+closing.tabs.set(34,{id:34,url:'chrome://settings/',groupId:100});
+closing.tabs.set(35,{id:35,url:'https://site.test/pending',pendingUrl:'https://chatgpt.com/',groupId:100});
+closing.tabs.set(36,{id:36,url:'https://site.test/pinned',pinned:true,groupId:100});
+await closing.agent.onCreated();
+for(const tabIds of [[],[21,21],[-1],[1.5],["21"],Array.from({length:21},(_,i)=>i)])
+ assert.throws(()=>validateBrowserInput('site_close_tabs',{chatTabId:22,tabIds}),{code:'BROWSER_INVALID'});
+const receipt=await closing.run('site_close_tabs',{tabIds:[21,31,22,32,33,34,35,36,999]});
+assert.deepEqual(receipt.results.map(r=>r.status),['closed','closed','skipped','skipped','skipped','skipped','skipped','skipped','skipped']);
+assert.equal(closing.tabs.has(21),false);assert.equal(closing.tabs.has(31),false);
+for(const id of [22,32,33,34,35,36])assert.equal(closing.tabs.has(id),true);
+assert.ok(receipt.group.tabs.every(t=>![21,31].includes(t.tabId)));
+closing.host.closeSiteTab=async()=>{throw Error('uncertain');};
+closing.tabs.set(37,{id:37,url:'https://site.test/uncertain',groupId:100});
+assert.equal((await closing.run('site_close_tabs',{tabIds:[37]})).results[0].status,'unknown');
+assert.equal(closing.tabs.has(37),true);
+
 // Every grouped chat can control all current tabs.
 const multi=fixture();await multi.agent.start(10);
 multi.tabs.set(30,{id:30,url:'https://chatgpt.com/c/other',title:'Other chat',groupId:100,windowId:2});

@@ -240,6 +240,7 @@ Start **Study this site** from the popup to create a site copy and initial ChatG
 | --- | --- |
 | `site_open` | Open a website from an existing saved ChatGPT conversation; automatically create/reuse its group, reuse exact in-group URL matches unless `reuseExisting: false`, otherwise open an inactive tab. Returns `tabId` and an optional initial outline. Optional `tabId` navigates an existing in-group site (not a ChatGPT tab); takes priority over reuse. New tabs are limited by `maxTabsPerGroup` (default 20 including chats). |
 | `site_list_tabs` | Discover all group tabs, including ChatGPT, titles, safe URLs, IDs and state; paginate large groups with offset/limit. |
+| `site_close_tabs` | Close 1–20 explicitly selected ordinary site tabs in the current group. ChatGPT, protected, pinned, navigating, external and busy tabs are skipped. Returns individual outcomes and a refreshed roster. |
 | `site_read` | Bounded full-depth AX/DOM content and resource references from the exact target; optional outline/subtree and pagination. |
 | `site_get_children` | Expand current children with depth and pagination. |
 | `site_get_node` | Inspect AX details, safe DOM geometry and resource references. |
