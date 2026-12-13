@@ -19,7 +19,8 @@ export function createChatContext(host) {
     const tab = await host.getTab(target.tabId).catch(() => { throw browserError("TAB_CLOSED", "The bound ChatGPT tab closed."); });
     if (host.conversationPath(tab.url) !== target.chatPath) throw browserError("BROWSER_CHAT_CHANGED", "The bound conversation changed. Connect this chat again.");
     if (target.groupId != null && tab.groupId !== target.groupId) throw browserError("TAB_LEFT_GROUP", "The chat moved to another group. Connect it again.");
-    const matches = (await host.queryTabs()).filter(item => host.conversationPath(item.url)?.split("/c/").pop() === target.chatPath.split("/c/").pop());
+    const keyOf = p => !p ? null : p.includes("/c/") ? p.split("/c/").pop() : p;
+    const matches = (await host.queryTabs()).filter(item => keyOf(host.conversationPath(item.url)) === keyOf(target.chatPath));
     if (matches.length !== 1 || matches[0].id !== target.tabId) throw browserError("BROWSER_CONTEXT_AMBIGUOUS", "This conversation is open in multiple tabs. Close its duplicate and retry.");
   }
   async function call(input) {
@@ -105,5 +106,33 @@ export function createChatContext(host) {
     return { taskId: host.id(), status: "completed", phase: "connected", progressPercent: 100, pollIntervalMs: 1000, chatTabId,
       group: context.group, error: null };
   }
-  return { call, bind, metadata, direct };
+  async function autoBind(platform, resumeGroup = false) {
+    if (platform !== "google") throw browserError("BROWSER_CONTEXT_REQUIRED", "Identify this chat using system_get_chat_context.");
+    const allTabs = await host.queryTabs();
+    const candidates = allTabs.filter(tab => Number.isSafeInteger(tab.id) && host.conversationPath(tab.url)?.startsWith("gemini:"));
+    if (!candidates.length) throw browserError("BROWSER_SESSION_NOT_READY", "Open a saved Gemini conversation in desktop Chrome, then retry.");
+    let chosen = null;
+    if (candidates.length === 1) {
+      chosen = candidates[0];
+    } else {
+      const active = candidates.filter(tab => tab.active);
+      if (active.length === 1) {
+        chosen = active[0];
+      } else if (active.length > 1) {
+        const lastWin = await host.getLastFocusedWindowId?.().catch(() => null);
+        const focused = lastWin != null ? active.filter(tab => tab.windowId === lastWin) : [];
+        if (focused.length === 1) chosen = focused[0];
+      }
+    }
+    if (!chosen) throw browserError("BROWSER_CONTEXT_AMBIGUOUS", "Multiple Gemini conversations are open. Focus the active Gemini tab or pass its chatTabId.");
+    const chatPath = host.conversationPath(chosen.url);
+    const grouped = Number.isSafeInteger(chosen.groupId) && chosen.groupId >= 0;
+    const target = { tabId: chosen.id, chatPath, groupId: grouped ? chosen.groupId : null };
+    await verify(target);
+    const context = resumeGroup ? await host.connect(chosen.id, () => {}) : grouped ? await host.inspect(chosen.id) : { chatTabId: chosen.id, group: null };
+    await verify(target);
+    return { taskId: host.id(), status: "completed", phase: "connected", progressPercent: 100, pollIntervalMs: 1000, chatTabId: chosen.id,
+      group: grouped ? context.group : null, error: null };
+  }
+  return { call, bind, metadata, direct, autoBind };
 }

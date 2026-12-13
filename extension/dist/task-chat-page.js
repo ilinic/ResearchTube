@@ -1,17 +1,17 @@
 (() => {
   // chat-composer.js
   function resolveChatComposer() {
-    const candidates = [...document.querySelectorAll('[contenteditable="true"][role="textbox"], #prompt-textarea, textarea')].filter((element) => {
+    const candidates = [...document.querySelectorAll('[contenteditable="true"][role="textbox"], rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], #prompt-textarea, textarea')].filter((element) => {
       const bounds = element.getBoundingClientRect();
       const style = getComputedStyle(element);
       return bounds.width > 0 && bounds.height > 0 && style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity ?? "1") > 0 && !element.disabled && element.getAttribute("aria-disabled") !== "true" && (element.getAttribute("contenteditable") === "true" || element.tagName === "TEXTAREA");
     });
-    const rich = candidates.filter((element) => element.matches("[data-composer-markdown], .ProseMirror"));
+    const rich = candidates.filter((element) => element.matches('[data-composer-markdown], .ProseMirror, rich-textarea [contenteditable="true"], .ql-editor'));
     const live = rich.length ? rich : candidates;
     if (live.length !== 1) return { composer: null, root: null, form: null };
     const composer = live[0];
     const form = composer.closest("form");
-    const root = composer.closest("[data-composer-body]") || form;
+    const root = composer.closest("[data-composer-body]") || form || composer.closest("input-area-v2, .input-area-container, rich-textarea")?.parentElement || composer.closest("rich-textarea");
     return root ? { composer, root, form } : { composer: null, root: null, form: null };
   }
   function inspectChatComposer() {
@@ -23,6 +23,10 @@
       return bounds.width > 0 && bounds.height > 0 && style.display !== "none" && style.visibility !== "hidden";
     };
     const cardSelector = '[data-composer-attachments] [class~="group/composer-attachment"], [data-composer-attachments] .composer-attachment-surface[role="button"], [data-file-id], [data-testid*="attachment"]';
+    const isContainer = (card) => {
+      const id = card?.getAttribute("data-testid") || "";
+      return /^(?:composer-)?attachments?(?:-(?:list|container|wrapper|area|region|tray|panel|button|menu|upload|placeholder|empty))?$/i.test(id) || card?.getAttribute("data-composer-attachments") !== null && card?.hasAttribute?.("data-composer-attachments");
+    };
     const previewImages = [...root.querySelectorAll("img")].filter((image) => {
       if (!visible(image)) return false;
       const src = image.getAttribute("src") || "";
@@ -32,7 +36,7 @@
     const attachmentCard = (button) => {
       const group = button.closest('[class~="group/composer-attachment"]');
       const marked = group && root.contains(group) ? group : button.closest(cardSelector);
-      if (marked && marked !== root && root.contains(marked) && !marked.contains(composer)) return marked;
+      if (marked && marked !== root && !isContainer(marked) && root.contains(marked) && !marked.contains(composer)) return marked;
       let parent = button.parentElement;
       for (let depth = 0; parent && parent !== root && depth < 5; depth++, parent = parent.parentElement) {
         if (parent.contains(composer)) break;
@@ -92,7 +96,7 @@
     });
     const cards = /* @__PURE__ */ new Set();
     const addCard = (card) => {
-      if (!card || card === root || card.contains(composer) || !visible(card)) return;
+      if (!card || card === root || isContainer(card) || card.contains(composer) || !visible(card)) return;
       if (card.tagName === "BUTTON" && !card.matches(".composer-attachment-surface")) return;
       if ([...cards].some((existing) => existing.contains(card))) return;
       for (const existing of cards) if (card.contains(existing)) cards.delete(existing);
@@ -100,7 +104,11 @@
     };
     for (const card of root.querySelectorAll(cardSelector)) addCard(card);
     for (const { card } of removals) addCard(card);
-    for (const image of previewImages) addCard(image.closest('[class~="group/composer-attachment"]') || image.closest(cardSelector) || image.parentElement);
+    for (const image of previewImages) {
+      const marked = image.closest('[class~="group/composer-attachment"]') || image.closest(cardSelector);
+      if (marked && !isContainer(marked)) addCard(marked);
+      else if (removals.some(({ card }) => card?.contains(image)) || /^(?:blob:|data:)/i.test(image.getAttribute("src") || "") && !image.closest?.('button, [role="button"]')) addCard(image.parentElement);
+    }
     const attachments = [...cards].map((card) => {
       const removal = removals.find((item) => card.contains(item.button));
       const image = card.querySelector("img");
@@ -114,7 +122,7 @@
     const text = composer.value ?? composer.innerText ?? composer.textContent ?? "";
     return {
       found: true,
-      textEmpty: String(text).trim() === "",
+      textEmpty: String(text).replace(/[\u200b\u200c\u200d\ufeff]/g, "").trim() === "",
       textLength: String(text).length,
       editor: composer.tagName,
       scope: root === form ? "form" : "composerBody",
@@ -140,7 +148,7 @@
       const { composer, root } = resolveChatComposer();
       const inspected = inspect();
       const text = composer ? String(composer.value ?? composer.innerText ?? composer.textContent ?? "") : "";
-      const attachments = Math.max(inspected.attachments?.length || 0, inspected.previewCount || 0);
+      const attachments = Math.max(inspected.attachments?.length || 0, inspected.selectedFiles?.length || 0, inspected.previewCount || 0);
       const next = JSON.stringify([Boolean(composer), text, attachments]);
       if (next !== key) {
         key = next;
@@ -149,7 +157,7 @@
       }
       if (!text.trim() && !attachments) suppressed = false;
       const send = root?.querySelector('button[type="submit"]');
-      const generating = Boolean(document.querySelector('button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Stop streaming"]'));
+      const generating = Boolean(document.querySelector('button[data-testid="stop-button"], button[aria-label="Stop generating"], button[aria-label="Stop streaming"], button[aria-label="Stop"], button[aria-label="\u041E\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C"]'));
       return {
         found: Boolean(composer && root),
         text,

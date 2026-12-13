@@ -15,8 +15,14 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 export function cloudConversation(value) {
   try {
     const url = new URL(value);
-    if (url.origin !== "https://chatgpt.com") return null;
-    return /\/c\/([A-Za-z0-9_-]{1,128})\/?$/.exec(url.pathname)?.[1] || null;
+    if (url.origin === "https://chatgpt.com") {
+      return /\/c\/([A-Za-z0-9_-]{1,128})\/?$/.exec(url.pathname)?.[1] || null;
+    }
+    if (url.origin === "https://gemini.google.com") {
+      const match = /^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)\/([A-Za-z0-9_-]{1,128})\/?$/.exec(url.pathname);
+      return match ? "gemini:" + url.pathname.replace(/^\/u\/\d+/, "").replace(/\/$/, "") : null;
+    }
+    return null;
   } catch { return null; }
 }
 // Executed only in Chrome's isolated top document; Chrome supplies documentId.
@@ -26,7 +32,7 @@ export function createCloudConnection(host) {
   const base = host.origin || CLOUD_ORIGIN;
   let socket = null, opening = null, retryTimer = null, heartbeat = null, generation = 0, attempts = 0, nextRetryAt = 0;
   let lastPong = 0, state = "not-configured", errorCode = null;
-  const bindings = new Map(), requests = new Map(), pending = new Set(), seen = new Set();
+  const bindings = new Map(), requests = new Map(), requestClients = new Map(), pending = new Set(), seen = new Set();
   let automatic = null, accountOpening = null, accountRetryAt = 0;
   const now = () => host.now?.() ?? Date.now();
   const repeatedReads=createRepeatedReadCache({now});
@@ -133,7 +139,7 @@ export function createCloudConnection(host) {
         ws.onopen = () => {
           if (socket !== ws || revision !== generation) { ws.close(); return; }
           lastPong = now(); attempts = 0; nextRetryAt = 0;
-          ws.send(ticket.capabilities?.responseModes === 1 ? "direct-tools-v2" : "direct-tools-v1");
+          ws.send(ticket.capabilities?.clientFamily === 1 ? "direct-tools-v3" : ticket.capabilities?.responseModes === 1 ? "direct-tools-v2" : "direct-tools-v1");
           heartbeat = host.setInterval(() => {
             if (socket !== ws || ws.readyState !== 1) return;
             if (now() - lastPong > 30000) { ws.close(); return; }
@@ -181,8 +187,9 @@ export function createCloudConnection(host) {
       await local.set({ [KEY]: { ...credential, revoked: true, revokedCode: "EXTENSION_REPLACED" } });
       await publish("error", "EXTENSION_REPLACED"); return;
     }
-    if (message.type !== "request" || Object.keys(message).some(key => !["type", "requestId", "installationId", "request", "timing", "responseMode"].includes(key)) ||
+    if (message.type !== "request" || Object.keys(message).some(key => !["type", "requestId", "installationId", "request", "timing", "responseMode", "clientFamily"].includes(key)) ||
         (message.responseMode !== undefined && !["structured", "compatible"].includes(message.responseMode)) ||
+        (message.clientFamily !== undefined && !["chatgpt", "google", "unknown"].includes(message.clientFamily)) ||
         !UUID.test(message.requestId) || message.installationId !== credential.installationId ||
         !message.timing || Object.keys(message.timing).some(key => !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].includes(key)) ||
         !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].every(key => Number.isSafeInteger(message.timing[key])) ||
@@ -209,6 +216,7 @@ export function createCloudConnection(host) {
       ws.send(JSON.stringify({type:"response",requestId:message.requestId,error:{code:-32000,message:"Extension request capacity reached."}}));return;
     }
     pending.add(message.requestId);
+    if (message.clientFamily) requestClients.set(message.requestId, message.clientFamily);
     let response, verifiedTarget=null;
     try {
       const { name, arguments: args } = message.request.params;
@@ -241,7 +249,7 @@ export function createCloudConnection(host) {
         ? { result: { isError: true, content: [{ type: "text", text: "The requested operation could not run." }], structuredContent: { error: { code: error.code, message: error.code === "BROWSER_CONTEXT_REQUIRED" ? "Identify this chat using system_get_chat_context; use the returned chatTabId. No other tab was selected." : "The requested tool or exact browser target is unavailable. No alternate tab was selected." } } } }
         : { error: { code: -32000, message: "The extension could not complete this request." } };
     }
-    finally { requests.delete(message.requestId); pending.delete(message.requestId); }
+    finally { requests.delete(message.requestId); requestClients.delete(message.requestId); pending.delete(message.requestId); }
     if (socket !== ws || ws.readyState !== 1) { try{host.diagnostic?.("EXTENSION_RESPONSE_LOST",{requestId:message.requestId,tool:toolName,level:"ERROR",executionState:"unknown"});}catch{} return; }
     record("extension.returned", Date.now());
     const originalResult=response.result;
@@ -403,5 +411,5 @@ export function createCloudConnection(host) {
     return ensureAccount();
   }
   return { start, ensureAccount, maintain, status, external, beginEnrollment, disconnect, suspend, tabChanged, verifyTarget,
-    targetForRequest: id => requests.get(id) || null, assertLive: live };
+    targetForRequest: id => requests.get(id) || null, clientFamilyForRequest: id => requestClients.get(id) || "unknown", assertLive: live };
 }

@@ -2524,6 +2524,7 @@ function chatConversationPath(value) {
   try {
     const url = new URL(value);
     if (url.origin === "https://chatgpt.com" && /\/c\/[^/]+\/?$/.test(url.pathname)) return url.pathname.replace(/\/$/, "");
+    if (url.origin === "https://gemini.google.com" && /^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)\/[^/]+\/?$/.test(url.pathname)) return "gemini:" + url.pathname.replace(/^\/u\/\d+/, "").replace(/\/$/, "");
   } catch (_error) { /* invalid tab URL */ }
   return null;
 }
@@ -3494,7 +3495,7 @@ function scheduleBackgroundTaskPoll(milliseconds) {
 // Timer routing is independent of SQLite and the retired scheduler.
 async function resolveTimerConversation(record){
   const id=record.conversationId;
-  const matches=(await chrome.tabs.query({url:"https://chatgpt.com/*"})).filter(t=>Number.isInteger(t.id)&&!t.pendingUrl&&planConversationId(t.url)===id);
+  const matches=(await chrome.tabs.query({url:["https://chatgpt.com/*","https://gemini.google.com/*"]})).filter(t=>Number.isInteger(t.id)&&!t.pendingUrl&&planConversationId(t.url)===id);
   if(matches.length!==1)return null;
   return {tabId:matches[0].id,conversationId:id,chatPath:chatConversationPath(matches[0].url)};
 }
@@ -3715,7 +3716,7 @@ const browserAgent = createBrowserAgent({
   }),
   readOwner: tabId => browserOwner.read(tabId),
   writeOwner: (tabId, record) => browserOwner.write(tabId, record),
-  queryChatTabs: () => chrome.tabs.query({ url: "https://chatgpt.com/*" }),
+  queryChatTabs: () => chrome.tabs.query({ url: ["https://chatgpt.com/*", "https://gemini.google.com/*"] }),
   diagnostic: value => recordSystemDiagnostic({ ...value, source: "browser", level: /Skipped|skipped|visual|enrich/i.test(value.stage) ? "warning" : "error", message: `Browser stage ${value.stage} failed or omitted content.` }),
   id: createAsyncTaskId,
   queue: (tabId, work) => withChatFileAutomation(work, tabId),
@@ -3851,6 +3852,7 @@ await cdpClickEnabledSendButton(tabId, 120_000, () => verifyStartup(prompt), che
 const chatContext = createChatContext({
   extensionId: chrome.runtime.id, id: createAsyncTaskId, token: () => crypto.randomUUID(),
   getTab: id => chrome.tabs.get(id), queryTabs: () => chrome.tabs.query({}),
+  getLastFocusedWindowId: async () => (await chrome.windows?.getLastFocused?.({ windowTypes: ["normal"] }).catch(() => null))?.id ?? null,
   conversationPath: chatConversationPath, connect: (id, checkPending) => browserAgent.connectGroup(id, checkPending),
   inspect: id => browserAgent.execute("site_list_tabs", { chatTabId: id, scope: "group" }),
   error: value => recordSystemDiagnostic({ ...value, source: "tool", tool: "system_get_chat_context", stage: "chat.binding" })
@@ -6237,6 +6239,7 @@ async function handleMcpRequestInner(request, coreInternal=false) {
       const response = await executeToolCall(request.id, name, input, () =>
         name === "system_get_diagnostics" ? systemDiagnostics.get(input) :
         name === "system_get_chat_context" && input.chatTabId !== undefined ? chatContext.direct(input.chatTabId) :
+        name === "system_get_chat_context" && cloudConnection.clientFamilyForRequest(request.id) === "google" ? chatContext.autoBind("google", input.resumeGroup === true) :
         chatContext.call(name === "system_chat_context_cancel" ? {...input, cancel: true} : input));
       if (name === "system_get_chat_context" && response.result?.structuredContent?.taskId) {
         const metadata = chatContext.metadata(response.result.structuredContent.taskId);
@@ -7756,14 +7759,14 @@ async function scheduledChatState(tabId) {
     const messages=[native,structured,headingRecords].reduce((best,items)=>items.length>best.length?items:best,[]);
     const users=messages.filter(m=>m.role==="user");
     const last=messages.at(-1);
-    const candidates=[...document.querySelectorAll('[contenteditable="true"][role="textbox"], #prompt-textarea, textarea')].filter(e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true"&&(e.getAttribute("contenteditable")==="true"||e.tagName==="TEXTAREA"));
-    const rich=candidates.filter(e=>e.matches('[data-composer-markdown], .ProseMirror'));
+    const candidates=[...document.querySelectorAll('[contenteditable="true"][role="textbox"], rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], #prompt-textarea, textarea')].filter(e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true"&&(e.getAttribute("contenteditable")==="true"||e.tagName==="TEXTAREA"));
+    const rich=candidates.filter(e=>e.matches('[data-composer-markdown], .ProseMirror, rich-textarea [contenteditable="true"], .ql-editor'));
     const live=rich.length?rich:candidates;
     const composer=live.length===1?live[0]:null;
-    const form=composer?.closest('[data-composer-body]')||composer?.closest('form');
+    const form=composer?.closest('[data-composer-body]')||composer?.closest('form')||composer?.closest('input-area-v2, .input-area-container')||composer?.closest('rich-textarea')?.parentElement;
     const enabled=e=>visible(e)&&!e.disabled&&e.getAttribute("aria-disabled")!=="true";
     const scopes=[...new Set([form,composer?.closest('form')].filter(Boolean))];
-    const sendControls=[...new Set(scopes.flatMap(scope=>[...scope.querySelectorAll('button[type="submit"], button[data-testid="send-button"], button#composer-submit-button, button[aria-label="Send message"], button[aria-label="Send prompt"], button[aria-label="Отправить сообщение"]')]))].filter(visible);
+    const sendControls=[...new Set(scopes.flatMap(scope=>[...scope.querySelectorAll('button[type="submit"], button[data-testid="send-button"], button#composer-submit-button, button[aria-label="Send message"], button[aria-label="Send prompt"], button[aria-label="Отправить сообщение"], button.send-button, button[aria-label="Send"], button[aria-label="Отправить"]')]))].filter(visible);
     const send=sendControls.some(enabled);
     const idleVoice=scopes.some(scope=>[...scope.querySelectorAll('button[data-testid="voice-mode-button"],button[aria-label="Start Voice"],button[aria-label="Start voice mode"],button[aria-label="Start Voice Mode"],button[aria-label="Voice mode"],button[aria-label="Voice"],button[aria-label="Голосовой режим"]')].some(enabled));
     const textDraft=Boolean(String(composer?.value??composer?.innerText??composer?.textContent??"").replace(/[\u200b\u200c\u200d\ufeff]/g,"").trim());
