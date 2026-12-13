@@ -1112,8 +1112,14 @@ var fail = (code, message) => Object.assign(new Error(message), { code });
 function cloudConversation(value) {
   try {
     const url = new URL(value);
-    if (url.origin !== "https://chatgpt.com") return null;
-    return /\/c\/([A-Za-z0-9_-]{1,128})\/?$/.exec(url.pathname)?.[1] || null;
+    if (url.origin === "https://chatgpt.com") {
+      return /\/c\/([A-Za-z0-9_-]{1,128})\/?$/.exec(url.pathname)?.[1] || null;
+    }
+    if (url.origin === "https://gemini.google.com") {
+      const match = /^\/(?:u\/\d+\/)?(?:app|gem\/[^/]+)\/([A-Za-z0-9_-]{1,128})\/?$/.exec(url.pathname);
+      return match ? "gemini:" + url.pathname.replace(/^\/u\/\d+/, "").replace(/\/$/, "") : null;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1125,7 +1131,7 @@ function createCloudConnection(host) {
   const base = host.origin || CLOUD_ORIGIN;
   let socket = null, opening = null, retryTimer = null, heartbeat = null, generation = 0, attempts = 0, nextRetryAt = 0;
   let lastPong = 0, state = "not-configured", errorCode = null;
-  const bindings = /* @__PURE__ */ new Map(), requests = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Set();
+  const bindings = /* @__PURE__ */ new Map(), requests = /* @__PURE__ */ new Map(), requestClients = /* @__PURE__ */ new Map(), pending = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Set();
   let automatic = null, accountOpening = null, accountRetryAt = 0;
   const now = () => host.now?.() ?? Date.now();
   const repeatedReads = createRepeatedReadCache({ now });
@@ -1268,7 +1274,7 @@ function createCloudConnection(host) {
           lastPong = now();
           attempts = 0;
           nextRetryAt = 0;
-          ws.send(ticket.capabilities?.responseModes === 1 ? "direct-tools-v2" : "direct-tools-v1");
+          ws.send(ticket.capabilities?.clientFamily === 1 ? "direct-tools-v3" : ticket.capabilities?.responseModes === 1 ? "direct-tools-v2" : "direct-tools-v1");
           heartbeat = host.setInterval(() => {
             if (socket !== ws || ws.readyState !== 1) return;
             if (now() - lastPong > 3e4) {
@@ -1346,7 +1352,7 @@ function createCloudConnection(host) {
       await publish("error", "EXTENSION_REPLACED");
       return;
     }
-    if (message.type !== "request" || Object.keys(message).some((key) => !["type", "requestId", "installationId", "request", "timing", "responseMode"].includes(key)) || message.responseMode !== void 0 && !["structured", "compatible"].includes(message.responseMode) || !UUID.test(message.requestId) || message.installationId !== credential.installationId || !message.timing || Object.keys(message.timing).some((key) => !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].includes(key)) || !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].every((key) => Number.isSafeInteger(message.timing[key])) || !message.request || Object.keys(message.request).some((key) => !["jsonrpc", "method", "params"].includes(key)) || message.request.jsonrpc !== "2.0" || message.request.method !== "tools/call" || !message.request.params || Object.keys(message.request.params).some((key) => !["name", "arguments"].includes(key)) || typeof message.request.params.name !== "string" || !message.request.params.arguments || typeof message.request.params.arguments !== "object" || Array.isArray(message.request.params.arguments))
+    if (message.type !== "request" || Object.keys(message).some((key) => !["type", "requestId", "installationId", "request", "timing", "responseMode", "clientFamily"].includes(key)) || message.responseMode !== void 0 && !["structured", "compatible"].includes(message.responseMode) || message.clientFamily !== void 0 && !["chatgpt", "google", "unknown"].includes(message.clientFamily) || !UUID.test(message.requestId) || message.installationId !== credential.installationId || !message.timing || Object.keys(message.timing).some((key) => !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].includes(key)) || !["workerReceivedAtMs", "roomReceivedAtMs", "roomForwardedAtMs"].every((key) => Number.isSafeInteger(message.timing[key])) || !message.request || Object.keys(message.request).some((key) => !["jsonrpc", "method", "params"].includes(key)) || message.request.jsonrpc !== "2.0" || message.request.method !== "tools/call" || !message.request.params || Object.keys(message.request.params).some((key) => !["name", "arguments"].includes(key)) || typeof message.request.params.name !== "string" || !message.request.params.arguments || typeof message.request.params.arguments !== "object" || Array.isArray(message.request.params.arguments))
       throw fail("CLOUD_PROTOCOL_ERROR", "Invalid relay request.");
     const toolName = message.request.params.name, chatTabId2 = message.request.params.arguments.chatTabId;
     const record = (stage, atMs) => {
@@ -1377,6 +1383,7 @@ function createCloudConnection(host) {
       return;
     }
     pending.add(message.requestId);
+    if (message.clientFamily) requestClients.set(message.requestId, message.clientFamily);
     let response, verifiedTarget = null;
     try {
       const { name: name2, arguments: args } = message.request.params;
@@ -1408,6 +1415,7 @@ function createCloudConnection(host) {
       response = error5?.code && /^[A-Z][A-Z0-9_]{0,63}$/.test(error5.code) ? { result: { isError: true, content: [{ type: "text", text: "The requested operation could not run." }], structuredContent: { error: { code: error5.code, message: error5.code === "BROWSER_CONTEXT_REQUIRED" ? "Identify this chat using system_get_chat_context; use the returned chatTabId. No other tab was selected." : "The requested tool or exact browser target is unavailable. No alternate tab was selected." } } } } : { error: { code: -32e3, message: "The extension could not complete this request." } };
     } finally {
       requests.delete(message.requestId);
+      requestClients.delete(message.requestId);
       pending.delete(message.requestId);
     }
     if (socket !== ws || ws.readyState !== 1) {
@@ -1651,6 +1659,7 @@ function createCloudConnection(host) {
     tabChanged,
     verifyTarget,
     targetForRequest: (id2) => requests.get(id2) || null,
+    clientFamilyForRequest: (id2) => requestClients.get(id2) || "unknown",
     assertLive: live
   };
 }
@@ -5213,7 +5222,44 @@ function createChatContext(host) {
       error: null
     };
   }
-  return { call, bind, metadata, direct };
+  async function autoBind(platform, resumeGroup = false) {
+    if (platform !== "google") throw browserError("BROWSER_CONTEXT_REQUIRED", "Identify this chat using system_get_chat_context.");
+    const allTabs = await host.queryTabs();
+    const candidates = allTabs.filter((tab) => Number.isSafeInteger(tab.id) && host.conversationPath(tab.url)?.startsWith("gemini:"));
+    if (!candidates.length) throw browserError("BROWSER_SESSION_NOT_READY", "Open a saved Gemini conversation in desktop Chrome, then retry.");
+    let chosen = null;
+    if (candidates.length === 1) {
+      chosen = candidates[0];
+    } else {
+      const active = candidates.filter((tab) => tab.active);
+      if (active.length === 1) {
+        chosen = active[0];
+      } else if (active.length > 1) {
+        const lastWin = await host.getLastFocusedWindowId?.().catch(() => null);
+        const focused = lastWin != null ? active.filter((tab) => tab.windowId === lastWin) : [];
+        if (focused.length === 1) chosen = focused[0];
+      }
+    }
+    if (!chosen) throw browserError("BROWSER_CONTEXT_AMBIGUOUS", "Multiple Gemini conversations are open. Focus the active Gemini tab or pass its chatTabId.");
+    const chatPath = host.conversationPath(chosen.url);
+    const grouped = Number.isSafeInteger(chosen.groupId) && chosen.groupId >= 0;
+    const target = { tabId: chosen.id, chatPath, groupId: grouped ? chosen.groupId : null };
+    await verify(target);
+    const context2 = resumeGroup ? await host.connect(chosen.id, () => {
+    }) : grouped ? await host.inspect(chosen.id) : { chatTabId: chosen.id, group: null };
+    await verify(target);
+    return {
+      taskId: host.id(),
+      status: "completed",
+      phase: "connected",
+      progressPercent: 100,
+      pollIntervalMs: 1e3,
+      chatTabId: chosen.id,
+      group: grouped ? context2.group : null,
+      error: null
+    };
+  }
+  return { call, bind, metadata, direct, autoBind };
 }
 
 // system-diagnostics.js
@@ -10164,6 +10210,7 @@ var chatContext = createChatContext({
   token: () => crypto.randomUUID(),
   getTab: (id2) => chrome.tabs.get(id2),
   queryTabs: () => chrome.tabs.query({}),
+  getLastFocusedWindowId: async () => (await chrome.windows?.getLastFocused?.({ windowTypes: ["normal"] }).catch(() => null))?.id ?? null,
   conversationPath: chatConversationPath,
   connect: (id2, checkPending) => browserAgent.connectGroup(id2, checkPending),
   inspect: (id2) => browserAgent.execute("site_list_tabs", { chatTabId: id2, scope: "group" }),
@@ -12463,7 +12510,7 @@ async function handleMcpRequestInner(request, coreInternal = false) {
         recordSystemDiagnostic({ source: "tool", tool: name2, stage: "validation", code: error5.code, message: error5.message });
         return toolError(request.id, error5);
       }
-      const response = await executeToolCall(request.id, name2, input, () => name2 === "system_get_diagnostics" ? systemDiagnostics.get(input) : name2 === "system_get_chat_context" && input.chatTabId !== void 0 ? chatContext.direct(input.chatTabId) : chatContext.call(name2 === "system_chat_context_cancel" ? { ...input, cancel: true } : input));
+      const response = await executeToolCall(request.id, name2, input, () => name2 === "system_get_diagnostics" ? systemDiagnostics.get(input) : name2 === "system_get_chat_context" && input.chatTabId !== void 0 ? chatContext.direct(input.chatTabId) : name2 === "system_get_chat_context" && cloudConnection.clientFamilyForRequest(request.id) === "google" ? chatContext.autoBind("google", input.resumeGroup === true) : chatContext.call(name2 === "system_chat_context_cancel" ? { ...input, cancel: true } : input));
       if (name2 === "system_get_chat_context" && response.result?.structuredContent?.taskId) {
         const metadata = chatContext.metadata(response.result.structuredContent.taskId);
         if (metadata) response.result._meta = { "researchtube/chatContext": response.result.structuredContent, "researchtube/chatTarget": metadata };

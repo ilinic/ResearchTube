@@ -3852,6 +3852,7 @@ await cdpClickEnabledSendButton(tabId, 120_000, () => verifyStartup(prompt), che
 const chatContext = createChatContext({
   extensionId: chrome.runtime.id, id: createAsyncTaskId, token: () => crypto.randomUUID(),
   getTab: id => chrome.tabs.get(id), queryTabs: () => chrome.tabs.query({}),
+  getLastFocusedWindowId: async () => (await chrome.windows?.getLastFocused?.({ windowTypes: ["normal"] }).catch(() => null))?.id ?? null,
   conversationPath: chatConversationPath, connect: (id, checkPending) => browserAgent.connectGroup(id, checkPending),
   inspect: id => browserAgent.execute("site_list_tabs", { chatTabId: id, scope: "group" }),
   error: value => recordSystemDiagnostic({ ...value, source: "tool", tool: "system_get_chat_context", stage: "chat.binding" })
@@ -6238,6 +6239,7 @@ async function handleMcpRequestInner(request, coreInternal=false) {
       const response = await executeToolCall(request.id, name, input, () =>
         name === "system_get_diagnostics" ? systemDiagnostics.get(input) :
         name === "system_get_chat_context" && input.chatTabId !== undefined ? chatContext.direct(input.chatTabId) :
+        name === "system_get_chat_context" && cloudConnection.clientFamilyForRequest(request.id) === "google" ? chatContext.autoBind("google", input.resumeGroup === true) :
         chatContext.call(name === "system_chat_context_cancel" ? {...input, cancel: true} : input));
       if (name === "system_get_chat_context" && response.result?.structuredContent?.taskId) {
         const metadata = chatContext.metadata(response.result.structuredContent.taskId);

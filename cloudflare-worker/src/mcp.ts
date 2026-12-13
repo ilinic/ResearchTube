@@ -35,7 +35,7 @@ export async function mcpResponse(request: Request, env: Env, auth: Auth): Promi
   // alone is public; tool execution never falls back to cookie authentication.
   let userId: string | undefined;
   let responseMode: ResponseMode = "compatible";
-  let clientFamily = "unknown";
+  let clientFamily: "chatgpt" | "google" | "unknown" = "unknown";
   if (body?.method === "tools/call") {
     try {
       const identity = await authenticateMcp(request, env, auth);
@@ -79,7 +79,7 @@ export async function mcpResponse(request: Request, env: Env, auth: Auth): Promi
         return toolResult(setupResult(env, await roomRequest(env, userId, "/status", {})));
       }
       const response = await roomRequest(env, userId, "/dispatch", {
-        workerReceivedAtMs, requestId, responseMode,
+        workerReceivedAtMs, requestId, responseMode, clientFamily,
         request: { jsonrpc: "2.0", method: "tools/call", params: { name: params.name, arguments: args } } });
       if (response.error) throw new PublicError("BROWSER_TOOL_ERROR", "The browser could not execute this tool. Check ResearchTube diagnostics.");
       const result = CallToolResultSchema.parse(response.result);
