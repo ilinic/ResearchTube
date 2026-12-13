@@ -41,7 +41,7 @@ Do not implement a fix only in a generated file. Change the source and run `npm 
 
 ## Version policy
 
-- GitHub Releases use the existing Extension/Agent version pair in their title and tag; there is no shared product version. `release.json` selects prerelease/stable status. The build workflow publishes each new pair once after building and smoke-testing the shared ZIP; published pairs and their assets are not overwritten. See Packaging in `docs/DEVELOPMENT.md`.
+- GitHub Releases use the existing Extension/Agent version pair in their title and tag; there is no shared product version. `release.json` selects prerelease/stable status. Build and publish releases locally and explicitly; GitHub Actions only runs tests and checks. Published pairs and their assets are not overwritten. See Packaging in `docs/DEVELOPMENT.md`.
 - Extension implementation version: `extension/manifest.json` is the single source. Runtime code reads `chrome.runtime.getManifest().version`; the build synchronizes the derived `extension/package.json` and `extension/package-lock.json` versions. Change only the manifest when bumping the Extension.
 - Agent implementation version: `AGENT_VERSION` in `agent/researchtube_agent.py` is independent of the Extension implementation version. Increment only the component whose behavior changes; MCP tool descriptions that change model behavior belong to the Extension. Do not bump an unchanged Agent or Extension to match the other. Synchronize implementation versions only when the user explicitly requests it.
 - Compatibility version: `INTERFACE_VERSION` in the Agent must equal `REQUIRED_AGENT_INTERFACE_VERSION` in the Extension.
@@ -74,6 +74,8 @@ git diff --check
 For media changes, also perform a small real-FFmpeg integration test where available. Mocked tests do not replace live Windows/Chrome verification for browser, camera, screen, clipboard, CDP or ChatGPT-widget behavior.
 
 ## Change discipline
+
+- Work directly on `main` for this repository; do not create additional branches unless explicitly requested. Keep GitHub Actions test-only; no automatic release packaging, publishing, statistics commits or deployment.
 
 - Before every requested commit, pull the current upstream changes and resolve integration conflicts before committing. Do not commit against a stale checkout.
 - Preserve unrelated user changes in a dirty worktree.

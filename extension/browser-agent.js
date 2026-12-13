@@ -697,7 +697,7 @@ export function createBrowserAgent(host) {
           const live = await host.getTab(tabId).catch(() => null);
           if (!live) return skip("TAB_CLOSED", "The selected tab is already absent or unavailable.");
           if (tabScopeKey(live) !== group.groupId) return skip("TAB_LEFT_GROUP", "The selected tab is outside the current group.");
-          if (tabId === input.chatTabId || protectedChat(live) || !/^https?:\\/\\//.test(live.url || "") || live.pendingUrl || live.pinned) return skip("BROWSER_READ_ONLY", "ChatGPT, protected, pinned or navigating tabs cannot be closed.");
+          if (tabId === input.chatTabId || protectedChat(live) || !String(live.url || "").match(/^https?:[/][/]/) || live.pendingUrl || live.pinned) return skip("BROWSER_READ_ONLY", "ChatGPT, protected, pinned or navigating tabs cannot be closed.");
           if ([...tasks.values()].some(task => task.tabId === tabId && !TERMINAL.has(task.status))) return skip("BROWSER_BUSY", "The selected tab has an active resource task.");
           cloudGuard?.assertLive?.();
           try {
