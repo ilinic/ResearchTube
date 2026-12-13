@@ -1,20 +1,20 @@
 // One live draft editor for inspection, keyboard input, file selection and Send.
 // ChatGPT may retain a hidden legacy textarea alongside its rich-text editor.
 export function resolveChatComposer() {
-  const candidates = [...document.querySelectorAll('[contenteditable="true"][role="textbox"], #prompt-textarea, textarea')].filter((element) => {
+  const candidates = [...document.querySelectorAll('[contenteditable="true"][role="textbox"], rich-textarea [contenteditable="true"], .ql-editor[contenteditable="true"], #prompt-textarea, textarea')].filter((element) => {
     const bounds = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     return bounds.width > 0 && bounds.height > 0 && style.display !== 'none' && style.visibility !== 'hidden'
       && Number(style.opacity ?? '1') > 0 && !element.disabled && element.getAttribute('aria-disabled') !== 'true'
       && (element.getAttribute('contenteditable') === 'true' || element.tagName === 'TEXTAREA');
   });
-  const rich = candidates.filter((element) => element.matches('[data-composer-markdown], .ProseMirror'));
+  const rich = candidates.filter((element) => element.matches('[data-composer-markdown], .ProseMirror, rich-textarea [contenteditable="true"], .ql-editor'));
   const live = rich.length ? rich : candidates;
   // Ambiguity must stop automation; never guess which draft is the user's.
   if (live.length !== 1) return { composer: null, root: null, form: null };
   const composer = live[0];
   const form = composer.closest('form');
-  const root = composer.closest('[data-composer-body]') || form;
+  const root = composer.closest('[data-composer-body]') || form || composer.closest('input-area-v2, .input-area-container, rich-textarea')?.parentElement || composer.closest('rich-textarea');
   return root ? { composer, root, form } : { composer: null, root: null, form: null };
 }
 
@@ -31,7 +31,7 @@ export function resolveChatSendButton() {
     return b.width>0&&b.height>0&&style.display!=="none"&&style.visibility!=="hidden"&&Number(style.opacity??"1")>0;
   };
   const find=selector=>[...new Set(scopes.flatMap(scope=>Array.from(scope.querySelectorAll(selector))))].filter(visible);
-  const explicit=find('button[data-testid="send-button"], button#composer-submit-button, button[aria-label="Send message"], button[aria-label="Send prompt"], button[aria-label="Отправить сообщение"]');
+  const explicit=find('button[data-testid="send-button"], button#composer-submit-button, button[aria-label="Send message"], button[aria-label="Send prompt"], button[aria-label="Отправить сообщение"], button.send-button, button[aria-label="Send"], button[aria-label="Отправить"]');
   if(explicit.length)return explicit.length===1?explicit[0]:null;
   const submit=find('button[type="submit"]').filter(button=>!/(stop|voice|microphone|останов|голос)/i.test([button.getAttribute("data-testid"),button.getAttribute("aria-label"),button.getAttribute("title")].join(" ")));
   return submit.length===1?submit[0]:null;

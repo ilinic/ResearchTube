@@ -19,7 +19,8 @@ export function createChatContext(host) {
     const tab = await host.getTab(target.tabId).catch(() => { throw browserError("TAB_CLOSED", "The bound ChatGPT tab closed."); });
     if (host.conversationPath(tab.url) !== target.chatPath) throw browserError("BROWSER_CHAT_CHANGED", "The bound conversation changed. Connect this chat again.");
     if (target.groupId != null && tab.groupId !== target.groupId) throw browserError("TAB_LEFT_GROUP", "The chat moved to another group. Connect it again.");
-    const matches = (await host.queryTabs()).filter(item => host.conversationPath(item.url)?.split("/c/").pop() === target.chatPath.split("/c/").pop());
+    const keyOf = p => !p ? null : p.includes("/c/") ? p.split("/c/").pop() : p;
+    const matches = (await host.queryTabs()).filter(item => keyOf(host.conversationPath(item.url)) === keyOf(target.chatPath));
     if (matches.length !== 1 || matches[0].id !== target.tabId) throw browserError("BROWSER_CONTEXT_AMBIGUOUS", "This conversation is open in multiple tabs. Close its duplicate and retry.");
   }
   async function call(input) {

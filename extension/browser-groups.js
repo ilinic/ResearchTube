@@ -4,7 +4,7 @@ import { safePageUrl } from './browser-page.js';
 // A loose tab gets its own private scope, not a shared group of all loose tabs.
 export const tabScopeKey = tab => Number.isSafeInteger(tab.groupId) && tab.groupId >= 0 ? tab.groupId : -(tab.id + 2);
 const webTab = tab => /^https?:\/\//.test(tab.url || '');
-export const isChatTab = tab => /^https:\/\/chatgpt\.com(?:\/|$)/.test(tab.url || '');
+export const isChatTab = tab => /^https:\/\/(?:chatgpt\.com|gemini\.google\.com)(?:\/|$)/.test(tab.url || '');
 
 // Chrome membership defines a shared workspace; each saved ChatGPT tab can call tools and be a target.
 export function createBrowserGroups(host) {

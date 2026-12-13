@@ -117,7 +117,7 @@ export function createBrowserAgent(host) {
     }
   }
   function protectedChat(tab) {
-    return [tab.url,tab.pendingUrl].some(value=>{try{return new URL(value).hostname==="chatgpt.com" || new URL(value).hostname==="chat.openai.com";}catch{return false;}});
+    return [tab.url,tab.pendingUrl].some(value=>{try{return new URL(value).hostname==="chatgpt.com" || new URL(value).hostname==="chat.openai.com" || new URL(value).hostname==="gemini.google.com";}catch{return false;}});
   }
   async function navigateExisting(input,url,verify) {
     return queue(input.tabId,async()=>{
@@ -803,7 +803,7 @@ export function createBrowserAgent(host) {
       const own = await codexGroup();
       const tabs = (await host.queryAllTabs()).filter(tab => Number.isSafeInteger(tab.id)).sort((a,b) => (a.windowId ?? -1)-(b.windowId ?? -1) || (a.index ?? a.id)-(b.index ?? b.id) || a.id-b.id).map(tab => {
         const readable = /^https?:\/\//.test(tab.url || "");
-        return {tabId:tab.id,windowId:tab.windowId ?? -1,groupId:tab.groupId >= 0 ? tab.groupId : null,role:/^https:\/\/chatgpt\.com(?:\/|$)/.test(tab.url || "") ? "chatgpt":"site",title:readable?String(tab.title || "").slice(0,500):"Restricted browser tab",url:readable?safePageUrl(tab.url):"",access:readable?(own && tab.groupId===own.id?"read-write":"read-only"):"restricted"};
+        return {tabId:tab.id,windowId:tab.windowId ?? -1,groupId:tab.groupId >= 0 ? tab.groupId : null,role:/^https:\/\/(?:chatgpt\.com|gemini\.google\.com)(?:\/|$)/.test(tab.url || "") ? "chatgpt":"site",title:readable?String(tab.title || "").slice(0,500):"Restricted browser tab",url:readable?safePageUrl(tab.url):"",access:readable?(own && tab.groupId===own.id?"read-write":"read-only"):"restricted"};
       });
       const offset=input.offset ?? 0, limit=input.limit ?? 200;
       let hash=2166136261; for(const c of JSON.stringify(tabs)) hash=Math.imul(hash ^ c.charCodeAt(0),16777619);
