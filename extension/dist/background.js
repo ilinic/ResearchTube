@@ -2066,7 +2066,7 @@ function createTaskCompletionDelivery(host) {
     return { task: repeatingTimerSnapshot(record, host.now()), cancelled };
   }
   function repeatMarker(record) {
-    return "ResearchTube timer " + record.taskId + " tick " + (record.fireCount + 1);
+    return "timer " + record.taskId + " tick " + (record.fireCount + 1);
   }
   async function deleteMissingTimer(record) {
     const status = record.status;
@@ -14108,7 +14108,7 @@ async function scheduledChatState(tabId2) {
     const markerOf = (message, pattern) => [message.text, message.raw].map((t) => t.match(pattern)?.[1]).find(Boolean) || null;
     const rolloverMarkers = [...new Set(users.slice(-30).map((m) => markerOf(m, rolloverPattern)).filter(Boolean))];
     const taskMarkers = users.slice(-30).map((m) => markerOf(m, taskPattern)).filter(Boolean);
-    const timerMarkers = [...new Set([native, structured, headingRecords].flatMap((sequence) => sequence.filter((m) => m.role === "user").slice(-30).flatMap((m) => [m.text, m.raw].map((t) => t.match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+$/)?.[0]).filter(Boolean))))];
+    const timerMarkers = [...new Set([native, structured, headingRecords].flatMap((sequence) => sequence.filter((m) => m.role === "user").slice(-30).flatMap((m) => [m.text, m.raw].map((t) => t.match(/^timer tsk_[A-Za-z0-9_-]{10} tick \d+$/)?.[0]).filter(Boolean))))];
     const contextMarkers = users.slice(-30).filter((m) => markerOf(m, taskPattern)).flatMap((m) => Array.from((m.text || m.raw).matchAll(/^\[ResearchTube context ([a-f0-9]{64})\]$/gm), (match) => match[1]));
     const acknowledged = /* @__PURE__ */ new Set(), respondedTasks = /* @__PURE__ */ new Set();
     let visibleHistoryBytes = 0;

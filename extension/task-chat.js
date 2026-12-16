@@ -119,7 +119,7 @@ export function createTaskCompletionDelivery(host) {
     if(cancelled){record.status="cancelled";record.cancelledAt=host.now();repeatRetryAt.delete(id);repeatDecision(record,"TIMER_CANCELLED");repeatDecisions.delete(id);await save();}
     return {task:repeatingTimerSnapshot(record,host.now()),cancelled};
   }
-  function repeatMarker(record){return "ResearchTube timer "+record.taskId+" tick "+(record.fireCount+1);}
+  function repeatMarker(record){return "timer "+record.taskId+" tick "+(record.fireCount+1);}
   async function deleteMissingTimer(record){
     const status=record.status;
     record.status="cancelled";

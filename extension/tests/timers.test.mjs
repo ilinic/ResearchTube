@@ -104,10 +104,10 @@ console.log('timers, task retention, routes and developer defaults: ok');
   const delivery=createTaskCompletionDelivery(host);
   await delivery.startRepeating({chatAddress:"https://chatgpt.com/c/chat-a",intervalMs:10000,timeZone:"Pacific/Auckland"});
   clock+=10000;await delivery.tick();
-  const marker="ResearchTube timer "+id+" tick 1";
+  const marker="timer "+id+" tick 1";
   assert.deepEqual(sent,[marker]);
   assert.ok(!sent[0].includes("\n"));
-  assert.equal(sent[0].match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+$/)?.[0],marker);
+  assert.equal(sent[0].match(/^timer tsk_[A-Za-z0-9_-]{10} tick \d+$/)?.[0],marker);
   clock+=10000;markers=[marker];await delivery.tick();
   assert.equal(sent.length,1,"acknowledgement must not resend a committed tick");
   assert.equal((await delivery.repeatingStatus(id)).fireCount,1);
@@ -157,7 +157,7 @@ console.log('timers, task retention, routes and developer defaults: ok');
  assert.equal(stored.length,1);assert.equal(sent.length,0);
  now+=10000;tabs=[{id:203,url:address+"?temporary-chat=false#bottom"},{id:42,url:"https://chatgpt.com/c/wrong"}];
  delivery=createTaskCompletionDelivery(host);await delivery.tick();
- assert.equal(sent.length,1);assert.equal(sent[0][0],203);assert.equal(sent[0][1],"ResearchTube timer tsk_0000000001 tick 1");
+ assert.equal(sent.length,1);assert.equal(sent[0][0],203);assert.equal(sent[0][1],"timer tsk_0000000001 tick 1");
  assert.equal((await delivery.repeatingStatus("tsk_0000000001")).fireCount,1);
  assert.ok(!Object.hasOwn(stored[0],"tabId"));
  tabs=[{id:203,url:"https://chatgpt.com/c/wrong"}];await delivery.tick();
@@ -171,11 +171,11 @@ console.log("Canonical timer address: query/hash ignored, old records migrated, 
 // Check the actual acknowledgement regex shipped in scheduledChatState.
 {
  const parserLine=source.split("\n").find(line=>line.includes("const timerMarkers="));
- const parserStart=parserLine.indexOf("/^ResearchTube timer");
+ const parserStart=parserLine.indexOf("/^timer");
  const parserSource=parserLine.slice(parserStart,parserLine.indexOf(")?.[0]",parserStart));
  const parser=vm.runInNewContext(parserSource);
  for(const n of [1,66,8000,8001,999999]){
-   const marker="ResearchTube timer tsk_abcdefghij tick "+n;
+   const marker="timer tsk_abcdefghij tick "+n;
    assert.equal(marker.match(parser)?.[0],marker);
    for(const suffix of [" completed.","; extra","x"," other"])assert.equal((marker+suffix).match(parser),null);
    assert.equal(("Quoted "+marker).match(parser),null);

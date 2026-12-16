@@ -328,7 +328,7 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
   now+=180000;busy=true;await repeat.tick();assert.equal(sent.length,0);
   now+=300000;busy=false;pending=true;await repeat.tick();assert.equal(sent.length,0);
   pending=false;now+=3000;target={tabId:43,chatAddress:"https://chatgpt.com/c/chat-a",chatPath:"/c/chat-a"};await repeat.tick();
-  assert.equal(sent[0].id,43);assert.equal(sent.length,1);assert.equal(sent[0].text,"ResearchTube timer "+first.taskId+" tick 1");
+  assert.equal(sent[0].id,43);assert.equal(sent.length,1);assert.equal(sent[0].text,"timer "+first.taskId+" tick 1");
   assert.equal((await repeat.repeatingStatus(first.taskId)).fireCount,1);
   assert.equal((await repeat.repeatingStatus(first.taskId)).remainingSeconds,180);
   repeat=createTaskCompletionDelivery(repeatHost);
@@ -336,7 +336,7 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
   now+=180000;ack=false;await repeat.tick();assert.equal(sent.length,3);
   assert.equal((await repeat.repeatingStatus(first.taskId)).deliveryUncertain,true);
   await repeat.tick();assert.equal(sent.length,3);
-  now+=10000;markers=["ResearchTube timer "+first.taskId+" tick 3"];await repeat.tick();
+  now+=10000;markers=["timer "+first.taskId+" tick 3"];await repeat.tick();
   assert.equal((await repeat.repeatingStatus(first.taskId)).fireCount,3);
   assert.equal((await repeat.repeatingStatus(first.taskId,true)).cancelled,true);
   now+=180000;await repeat.tick();assert.equal(sent.length,3);
