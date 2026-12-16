@@ -40,7 +40,7 @@ Successful Site calls may include compact `groupChanges` for added/removed tabs,
 
 Removing a tab cancels only work involving that tab and releases its page connection. Other tabs and chats continue. With no other tabs the caller sees the group as `idle`; adding any tab makes it available again. Different callers' actions on the same physical tab are serialized by the shared per-tab queue. Navigation and stale-node checks still apply.
 
-A small group-state marker in the Extension's isolated page world survives service-worker suspension. Grouped ChatGPT tabs mirror only the group ID and automation state; there is no owner identity. The marker never touches page text, Composer or Chrome Storage. Membership is queried from Chrome. A page reload can recreate the marker from the running worker; reconnect any grouped saved chat if markers are lost. Browser restart or Extension reload can require a new connection. Page IDs must be re-observed after worker restart, and in-memory file tasks cannot resume.
+A small group-state marker in the Extension's isolated page world survives service-worker suspension. Grouped ChatGPT tabs mirror only the group ID and automation state; there is no owner identity. The marker never touches page text or Composer. The extension additionally persists group state in Chrome session storage, keyed by the actual group and matching saved conversation anchors, to recover after worker suspension and page reload. Membership is queried from Chrome. A page reload can recreate the marker from the running worker; reconnect any grouped saved chat if markers are lost. Browser restart or Extension reload can require a new connection. Page IDs must be re-observed after worker restart, and in-memory file tasks cannot resume.
 
 ## Per-site queues and file delivery
 
@@ -82,7 +82,7 @@ The controlled copy enables focus/lifecycle emulation before waiting for a usabl
 
 Browser automation does not set a per-tab toolbar badge or title. The obsolete AUTO/ERR indicators are removed; status and errors remain available through MCP status and diagnostics tools. The popup has no session panel or Stop button. Original pages receive no injected overlays. Automation does not steal focus. Global connection and camera/microphone recording indicators remain unchanged.
 
-`browserStudyDetailedLogging` controls optional bounded timing diagnostics for new groups. `[ResearchTube Browser]` console entries use UTC timestamps, group/tab/task IDs and allowlisted timings/counts, not page content or signed URLs. Unexpected debugger loss fails the affected page only; move that page out of the group and back to reconnect. Other participants remain available.
+`browserStudyDetailedLogging` controls optional bounded timing diagnostics for new groups. `[ResearchTube Browser]` console entries use UTC timestamps, group/tab/task IDs and allowlisted timings/counts, not page content or signed URLs. A transient CDP command failure invalidates the affected tab's observations and a fresh full read may retry once; uncertain input is never replayed. A Chrome cancellation or unknown detach reason requires explicit group resume (system_get_chat_context with resumeGroup=true), even after a service-worker restart. The next read reconnects authorized tabs without moving them. Closed tabs are removed. Other participants remain available.
 
 ### Copyable performance trace
 

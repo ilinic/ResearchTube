@@ -5,6 +5,7 @@ import { createBrowserDiagnostics } from "./browser-diagnostics.js";
 import { createBrowserGroups, tabScopeKey } from "./browser-groups.js";
 import { browserAttachmentError, isBrowserFrameUrlAllowed, withBrowserFrameTimeout } from "./browser-frame-policy.js";
 import { createTabAutomationQueue } from "./tab-automation.js";
+import { createBrowserRecovery, boundedBrowserCommand } from "./browser-recovery.js";
 import { normalizeStartupPrompts, renderStartupPrompt } from "./startup-prompts.js";
 
 const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe", exclude: false }] };
@@ -100,6 +101,7 @@ const SESSION_MESSAGES = {
 
 export function createBrowserAgent(host) {
   const tasks = new Map(), targets = new Map(), localTargets = new Map(), statuses = new Map();
+  const recovery = host.recovery || createBrowserRecovery();
   const targetMap = target => target.local ? localTargets : targets;
   const localQueue = createTabAutomationQueue();
   const queue = host.queue || localQueue.run;
@@ -182,14 +184,25 @@ export function createBrowserAgent(host) {
     report("CDP_COMMAND_STARTED");
     try {
       const trace = localTargets.get(tabId)?.operation ? localTargets.get(tabId).trace : (targets.get(tabId) || localTargets.get(tabId))?.trace;
-      const value=await (trace ? trace.command(method, () => host.command(tabId, method, params, childSessionId)) : host.command(tabId, method, params, childSessionId));
+      const work=()=>boundedBrowserCommand(()=>host.command(tabId, method, params, childSessionId),host.commandTimeoutMs);
+      const value=await (trace ? trace.command(method, work) : work());
+      if(owner?.error) throw browserError(owner.error.code,owner.error.message);
       report("CDP_COMMAND_COMPLETED",{durationMs:(host.monotonicNow||host.now||Date.now)()-started});return value;
     } catch(error) {
       const raw=typeof error?.message==="string"?error.message:typeof error==="string"?error:"";
       // Only classified messages leave this layer; arbitrary CDP messages
       // can contain page text, credentials or local filenames.
-      const category=/not attached|debugger.*detach|session.*closed|session.*not found/i.test(raw)?"DEBUGGER_DETACHED":/no tab with id|tab.*closed|target closed/i.test(raw)?"TAB_CLOSED":/cannot find context|execution context.*destroyed|document.*updated/i.test(raw)?"PAGE_CHANGED":/could not find node|no node with given id/i.test(raw)?"STALE_NODE":"BROWSER_UNAVAILABLE";
+      const category=["BROWSER_COMMAND_TIMEOUT","BROWSER_DEBUGGER_RESUME_REQUIRED","DEBUGGER_DETACHED"].includes(error?.code)?error.code:/not attached|debugger.*detach|^detached$|session.*closed|session.*not found/i.test(raw)?"DEBUGGER_DETACHED":/no tab with id|tab.*closed|target closed/i.test(raw)?"TAB_CLOSED":/cannot find context|execution context.*destroyed|document.*updated/i.test(raw)?"PAGE_CHANGED":/could not find node|no node with given id/i.test(raw)?"STALE_NODE":"BROWSER_UNAVAILABLE";
       const code=childSessionId&&category==="DEBUGGER_DETACHED"?"BROWSER_FRAME_UNAVAILABLE":category;
+      if(!childSessionId && ["DEBUGGER_DETACHED","BROWSER_COMMAND_TIMEOUT"].includes(code)) {
+        for(const target of [targets.get(tabId),localTargets.get(tabId)].filter(Boolean)) {
+          if(target.error) continue;
+          target.error={code,message:"Chrome connection lost. Read the current document before further input."};
+          target.pageVersion=nextPageVersion();target.revision++;target.page.invalidate();target.childSessions.clear();
+          if(!target.local) cancelForTab(target.group,tabId);
+          else for(const task of tasks.values()) if(task.caller.local&&task.tabId===tabId) cancelTask(task);
+        }
+      }
       report("CDP_COMMAND_FAILED",{level:"ERROR",code,exceptionType:error?.name,durationMs:(host.monotonicNow||host.now||Date.now)()-started});
       throw browserError(code,`Chrome could not complete ${method} (${code}). Read the current document before further input.`);
     }
@@ -242,6 +255,7 @@ export function createBrowserAgent(host) {
   }
   async function check(session, mutation = false) {
     await session.operation?.cloudGuard?.();
+    await recovery.assertAllowed(session.agentTabId);
     if (session.error) throw browserError(session.error.code, session.error.message);
     if (targetMap(session).get(session.agentTabId) !== session) throw browserError(session.local ? "PAGE_CHANGED" : "TAB_LEFT_GROUP", "The selected observation is no longer available.");
     const tab = session.local ? await readTab(session.agentTabId) : await groups.check(session.group, session.agentTabId);
@@ -293,6 +307,7 @@ export function createBrowserAgent(host) {
       target.attached = true;
       try{host.reliability?.("DEBUGGER_ATTACHED",{tabId:target.agentTabId,requestId:target.operation?.requestId,tool:target.operation?.tool});}catch{}
       try {
+        await check(target);
         const peer = (target.local ? targets : localTargets).get(target.agentTabId);
         if (peer?.attached && peer.domainsReady && !peer.error) {
           target.childSessions = new Map([...peer.childSessions].map(([id,child]) => [id,{...child}]));
@@ -832,20 +847,41 @@ export function createBrowserAgent(host) {
     const recoverable=name==="site_read"&&!input.nodeId&&input.mode!=="subtree";
     return queue(input.tabId, async () => {
       for(let attempt=1;;attempt++){
-        try{return await executeTargetOnce(name,input,caller,targetGroup);}
+        try {
+          const result=await executeTargetOnce(name,input,caller,targetGroup);
+          // site_interact reports partial/uncertain actions as structured
+          // results. Release a broken generation without replaying input.
+          const broken=[targets.get(input.tabId),localTargets.get(input.tabId)].some(target=>["DEBUGGER_DETACHED","BROWSER_COMMAND_TIMEOUT"].includes(target?.error?.code));
+          if(broken) {
+            const old=targets.get(input.tabId);
+            if(old && old.attached) await dropTarget(old.group,input.tabId,old.error?.code);
+            if(localTargets.has(input.tabId)) await dropLocalTarget(input.tabId);
+          }
+          return result;
+        }
         catch(error){
-          if(!recoverable||attempt!==1||!["DEBUGGER_DETACHED","BROWSER_UNAVAILABLE","BROWSER_FRAME_TIMEOUT"].includes(error?.code)||[...tasks.values()].some(t=>t.tabId===input.tabId&&!TERMINAL.has(t.status)))throw error;
+          const connectionFailure=["DEBUGGER_DETACHED","BROWSER_COMMAND_TIMEOUT"].includes(error?.code);
+          const retry=recoverable && attempt===1 && ["DEBUGGER_DETACHED","BROWSER_COMMAND_TIMEOUT","BROWSER_UNAVAILABLE","BROWSER_FRAME_TIMEOUT"].includes(error?.code);
+          if(connectionFailure || retry) {
+            await recovery.assertAllowed(input.tabId);
+            // Never replay an uncertain input or disturb another active task.
+            if([...tasks.values()].some(t=>t.tabId===input.tabId&&!TERMINAL.has(t.status))) throw error;
+            const old=targets.get(input.tabId);
+            if(old) await dropTarget(old.group,input.tabId,error.code);
+            if(localTargets.has(input.tabId)) await dropLocalTarget(input.tabId);
+          }
+          if(!retry) throw error;
           await caller.cloudGuard?.();
           if(!caller.local)await groups.check(caller.group,input.chatTabId,caller.chatPath);
           if(caller.local)await readTab(input.tabId);else await groups.check(targetGroup,input.tabId);
+          await recovery.assertAllowed(input.tabId);
           try{host.reliability?.("RETRY_STARTED",{requestId:caller.requestId,tool:name,tabId:input.tabId,chatTabId:caller.chatTabId,attempt:2,code:error.code});}catch{}
-          const old=(caller.local?localTargets:targets).get(input.tabId);
-          if(old){if(caller.local)await dropLocalTarget(input.tabId);else await dropTarget(old.group,input.tabId,error.code);}
         }
       }
     });
   }
   async function executeTargetOnce(name,input,caller,targetGroup){
+      await recovery.assertAllowed(input.tabId);
       if (!caller.local) await groups.check(caller.group, input.chatTabId, caller.chatPath);
       const live = caller.local ? await readTab(input.tabId) : await groups.check(targetGroup, input.tabId);
       if (caller.local && !caller.readOnly) await assertCodexControl(live);
@@ -948,6 +984,7 @@ export function createBrowserAgent(host) {
 
   }
   async function onRemoved(tabId) {
+    await recovery.forget(tabId).catch(()=>{});
     await dropLocalTarget(tabId);
     for (const group of groups.values()) if (group.members.has(tabId) || group.startup?.chatTabId === tabId) {
       cancelForTab(group, tabId);
@@ -958,17 +995,23 @@ export function createBrowserAgent(host) {
     await groups.changed();
   }
   async function onDetached(source, reason) {
-    try{host.reliability?.("DEBUGGER_DETACHED",{tabId:source.tabId,code:reason==="target_closed"?"TAB_CLOSED":"DEBUGGER_DETACHED",level:"WARN"});}catch{}
-    const local = localTargets.get(source.tabId);
-    if (local) { local.attached=false; await dropLocalTarget(source.tabId); }
-    const target = targets.get(source.tabId);
-    if (!target?.attached) return;
-    target.attached = false;
+    const code=reason==="target_closed"?"TAB_CLOSED":reason==="canceled_by_user"?"DEBUGGER_CANCELLED_BY_USER":"DEBUGGER_DETACH_UNKNOWN";
+    const target=targets.get(source.tabId),local=localTargets.get(source.tabId);
+    try{host.reliability?.("DEBUGGER_DETACHED",{tabId:source.tabId,groupId:target?.group?.groupId,code,level:"WARN"});}catch{}
+    try{host.diagnostic?.({stage:"target.detachReason",code,tabId:source.tabId,groupId:target?.group?.groupId});}catch{}
     if (reason === "target_closed") return onRemoved(source.tabId);
-    cancelForTab(target.group, source.tabId);
-    target.error = { code: "DEBUGGER_DETACHED", message: "Chrome detached this participant's debugger. Other group tabs remain available; move this tab out and back to reconnect." };
-    target.trace.event("target.detached", { code: "DEBUGGER_DETACHED", tabId: source.tabId });
-    await host.updateStatus?.([source.tabId], { state: "failed", phase: "failed", statusMessage: target.error.message, error: target.error });
+    // Mark synchronously before any await: concurrent calls must not reattach.
+    const persist=recovery.block(source.tabId);
+    if(target) {
+      target.attached=false; target.controlReady=false; target.domainsReady=false;
+      cancelForTab(target.group,source.tabId);
+      target.pageVersion=nextPageVersion();target.revision++;target.page.invalidate();target.childSessions.clear();
+      target.error={code:"DEBUGGER_DETACHED",message:recovery.message};
+      target.trace.event("target.detached",{code:"DEBUGGER_DETACHED",tabId:source.tabId});
+    }
+    if(local){local.attached=false;await dropLocalTarget(source.tabId);}
+    await persist;
+    if(target && targets.get(source.tabId)===target && target.error) await host.updateStatus?.([source.tabId],{state:"failed",phase:"failed",statusMessage:target.error.message,error:target.error});
   }
   async function onUpdated(tabId, change) {
     if (change.status === "complete" || Object.hasOwn(change, "url")) groups.documentChanged(tabId);
@@ -988,6 +1031,19 @@ export function createBrowserAgent(host) {
     if (group.state === "starting") throw browserError("BROWSER_SESSION_NOT_READY", "Wait for the existing study startup to finish.");
     // Only a new explicit widget connection resumes Stop; status never does.
     if (["stopped", "failed"].includes(group.state)) { group.state = "running"; group.phase = "running"; group.error = null; await groups.refresh(group); }
+    // This path is reached only by the explicit resume widget. Never clear
+    // a cancellation barrier for tabs outside the verified live group.
+    const chatPath=group.members.get(chatTabId)?.chatPath;
+    for(const tabId of [...group.members.keys()]) await queue(tabId,async()=>{
+      checkPending();
+      await groups.check(group,chatTabId,chatPath);
+      await groups.check(group,tabId);
+      checkPending();
+      await recovery.resume(tabId);
+      const target=group.targets.get(tabId);
+      if(["DEBUGGER_DETACHED","BROWSER_COMMAND_TIMEOUT"].includes(target?.error?.code)) await dropTarget(group,tabId,target.error.code);
+    });
+    await groups.refresh(group);
     groups.acknowledge(group, chatTabId);
     return { chatTabId, group: groups.project(group, chatTabId) };
   }

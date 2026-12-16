@@ -9,6 +9,7 @@ import { taskTabSchema, normalizeTaskTabId, createTaskCompletionDelivery, instal
 import { waitForComposerMedia } from "./composer-media-retry.js";
 import { createTabAutomationQueue, createDebuggerLeases } from "./tab-automation.js";
 import { createBrowserAgent, waitForBrowserDocument, waitForBrowserConversation } from "./browser-agent.js";
+import { createBrowserRecovery, boundedBrowserCommand } from "./browser-recovery.js";
 import { browserToolDefinitions, BROWSER_TOOL_NAMES, LEGACY_SITE_TOOL_NAMES, validateBrowserInput } from "./browser-tools.js";
 import { browserObservationOptions } from "./browser-observation-options.js";
 import { createBrowserTimingSessions } from "./browser-timing-sessions.js";
@@ -1730,7 +1731,11 @@ const debuggerLeases = createDebuggerLeases({
     catch (error) { cdpLog("Debugger already detached or service tab closed", { tabId, error: safeErrorMessage(error) }); }
   }
 });
-async function cdpAttach(tabId) { await debuggerLeases.attach(tabId); }
+const browserRecovery = createBrowserRecovery({
+  readBlock: async tabId => Boolean((await chrome.storage.session.get("rtDebuggerBlocked:"+tabId))["rtDebuggerBlocked:"+tabId]),
+  writeBlock: (tabId,blocked) => blocked ? chrome.storage.session.set({["rtDebuggerBlocked:"+tabId]:true}) : chrome.storage.session.remove("rtDebuggerBlocked:"+tabId)
+});
+async function cdpAttach(tabId) { await browserRecovery.assertAllowed(tabId); await debuggerLeases.attach(tabId); }
 async function cdpDetach(tabId) {
   await debuggerLeases.detach(tabId);
   if (debuggerLeases.has(tabId) && browserAgent.hasControlTarget(tabId)) {
@@ -3690,7 +3695,7 @@ async function logBrowserTabState(trace, tabId, point) {
       record.windowFocused = null;
     }
     try {
-      const evaluated = await trace.command("Runtime.evaluate", () => chrome.debugger.sendCommand(
+      const evaluated = await trace.command("Runtime.evaluate", () => boundedBrowserCommand(()=>chrome.debugger.sendCommand(
         { tabId },
         "Runtime.evaluate",
         {
@@ -3698,7 +3703,7 @@ async function logBrowserTabState(trace, tabId, point) {
           returnByValue: true,
           awaitPromise: false
         }
-      ));
+      )));
       Object.assign(record, evaluated?.result?.value || {});
     } catch {
       record.cdpState = "unavailable";
@@ -3710,12 +3715,16 @@ async function logBrowserTabState(trace, tabId, point) {
 }
 const browserOwner = createBrowserOwner({getTab: id => chrome.tabs.get(id), execute: options => chrome.scripting.executeScript(options)});
 const browserAgent = createBrowserAgent({
+  recovery: browserRecovery,
   reliability: (event,fields)=>reliabilityTrace.add(event,fields),
   onStep: ({ groupId, tabId, index, action, elapsedMs, outcome, code }) => browserTimingSessions.timing({
     groupId, tabId, stage: "page.actionStep", event: "end", stepIndex: index, action, elapsedMs, outcome, ...(code ? { code } : {})
   }),
   readOwner: tabId => browserOwner.read(tabId),
   writeOwner: (tabId, record) => browserOwner.write(tabId, record),
+  readGroupState: async groupId => (await chrome.storage.session.get("rtGroupState:"+groupId))["rtGroupState:"+groupId],
+  writeGroupState: (groupId,record) => chrome.storage.session.set({["rtGroupState:"+groupId]:record}),
+  deleteGroupState: groupId => chrome.storage.session.remove("rtGroupState:"+groupId),
   queryChatTabs: () => chrome.tabs.query({ url: ["https://chatgpt.com/*", "https://gemini.google.com/*"] }),
   diagnostic: value => recordSystemDiagnostic({ ...value, source: "browser", level: /Skipped|skipped|visual|enrich/i.test(value.stage) ? "warning" : "error", message: `Browser stage ${value.stage} failed or omitted content.` }),
   id: createAsyncTaskId,
@@ -3745,7 +3754,7 @@ const browserAgent = createBrowserAgent({
     await logBrowserTabState(trace, tabId, "agent.beforeWaitReady");
     const result = await waitForBrowserDocument({
       getTab: id => chrome.tabs.get(id),
-      command: (id, method, params) => trace.command(method, () => chrome.debugger.sendCommand({ tabId: id }, method, params)),
+      command: (id, method, params) => trace.command(method, () => boundedBrowserCommand(()=>chrome.debugger.sendCommand({ tabId: id }, method, params))),
       onWaiting: elapsedSeconds => consoleAction("[ResearchTube Browser] waiting for site document", { elapsedSeconds })
     }, tabId, checkStarting);
     await logBrowserTabState(trace, tabId, "agent.documentReady");
@@ -3784,7 +3793,7 @@ const browserAgent = createBrowserAgent({
         await chatCommand("Runtime.enable");
         await chatCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
         await chatCommand("Page.setWebLifecycleState", { state: "active" });
-        await trace.span("chat.document", () => waitForBrowserDocument({ getTab: id => chrome.tabs.get(id), command: (id, method, params) => trace.command(method, () => chrome.debugger.sendCommand({ tabId: id }, method, params)), onWaiting: elapsedSeconds => consoleAction("[ResearchTube Browser] waiting for ChatGPT document", { elapsedSeconds }) }, tabId, checkStarting, { requiredOrigin: "https://chatgpt.com" }));
+        await trace.span("chat.document", () => waitForBrowserDocument({ getTab: id => chrome.tabs.get(id), command: (id, method, params) => trace.command(method, () => boundedBrowserCommand(()=>chrome.debugger.sendCommand({ tabId: id }, method, params))), onWaiting: elapsedSeconds => consoleAction("[ResearchTube Browser] waiting for ChatGPT document", { elapsedSeconds }) }, tabId, checkStarting, { requiredOrigin: "https://chatgpt.com" }));
                 await logBrowserTabState(trace, tabId, "chat.documentReady");
 await onPhase("waitingForComposer");
         await cdpWaitForTextComposer(tabId, 120_000, { checkCancelled: checkStarting, requireComplete: false });

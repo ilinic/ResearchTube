@@ -43,6 +43,8 @@ requirement independently of automated test success.
 
 Generated files are `extension/dist/background.js` and `extension/youtube-page-bridge.js`. Their source files must be changed first.
 
+Browser recovery is centralized in extension/browser-recovery.js: session-scoped cancellation barriers, bounded CDP commands, and explicit resume. Browser Agent invalidates both local and grouped observations on recoverable connection failure and retries only a fresh read; an uncertain mutation is never repeated.
+
 ## Public request lifecycle
 
 1. ChatGPT calls the public MCP endpoint using OAuth.

@@ -15,7 +15,7 @@ export function createBrowserGroups(host) {
     if (!creating.has(groupId)) creating.set(groupId, (async () => {
       const group = { groupId, connected: false, revision: 0, state: 'running', phase: 'running', error: null,
         members: new Map(), targets: new Map(), seen: new Map(), marked: new Map(), chatTabs: [], refreshing: Promise.resolve(),
-        options: options || await host.studyOptions(), startup: null };
+        options: options || await host.studyOptions(), startup: null, persistedSignature:null };
       groups.set(groupId, group);
       return group;
     })().finally(() => creating.delete(groupId)));
@@ -25,6 +25,15 @@ export function createBrowserGroups(host) {
     if (!group.connected || group.groupId < 0) return;
     const record = { groupId: group.groupId, state: group.state };
     const signature = JSON.stringify(record);
+    // The isolated-world marker can disappear when every chat reloads while
+    // the worker is asleep. A session record is accepted only with a matching
+    // saved conversation in the actual current Chrome group.
+    const persisted={...record,chats:group.chatTabs.map(tab=>({tabId:tab.id,chatPath:pathOf(tab)})).filter(tab=>tab.chatPath)};
+    const persistedSignature=JSON.stringify(persisted);
+    if(host.writeGroupState && persisted.chats.length && group.persistedSignature!==persistedSignature) {
+      await host.writeGroupState(group.groupId,persisted);
+      group.persistedSignature=persistedSignature;
+    }
     for (const tab of group.chatTabs) {
       if (group.marked.get(tab.id) === signature) continue;
       try { await host.writeOwner(tab.id, record); group.marked.set(tab.id, signature); }
@@ -80,6 +89,11 @@ export function createBrowserGroups(host) {
       if (!group.connected) {
         const reads = group.groupId < 0 ? [] : await Promise.allSettled(group.chatTabs.map(tab => host.readOwner(tab.id)));
         const records = reads.filter(result => result.status === 'fulfilled').map(result => result.value).filter(record => record?.groupId === group.groupId);
+        if(group.groupId>=0 && host.readGroupState) {
+          const saved=await host.readGroupState(group.groupId);
+          if(saved?.groupId===group.groupId && ['starting','running','stopped','failed'].includes(saved.state) && Array.isArray(saved.chats)
+            && saved.chats.some(anchor=>group.chatTabs.some(tab=>tab.id===anchor.tabId && pathOf(tab) && pathOf(tab)===anchor.chatPath))) records.push(saved);
+        }
         if (records.length) {
           group.connected = true;
           if (records.some(record => ['stopped','failed','starting'].includes(record.state))) group.state = group.phase = 'stopped';
@@ -106,7 +120,10 @@ export function createBrowserGroups(host) {
           if (!live || live.groupId !== group.groupId) await host.startupLeft(group);
         }
       }
-      if (!liveTabs.length && group.state !== 'starting') groups.delete(group.groupId);
+      if (!liveTabs.length && group.state !== 'starting') {
+        groups.delete(group.groupId);
+        if(group.groupId>=0) await host.deleteGroupState?.(group.groupId);
+      }
       if (added.length || removed.length || [...next.values()].some(tab => before.has(tab.id) && (before.get(tab.id).url !== tab.url || before.get(tab.id).title !== tab.title)) || group.revision === 0) {
         group.revision++;
         host.log?.('group changed',{groupId:group.groupId,revision:group.revision,addedTabIds:added,removedTabIds:removed});

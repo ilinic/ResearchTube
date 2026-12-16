@@ -3311,7 +3311,8 @@ function createBrowserGroups(host) {
         chatTabs: [],
         refreshing: Promise.resolve(),
         options: options || await host.studyOptions(),
-        startup: null
+        startup: null,
+        persistedSignature: null
       };
       groups.set(groupId, group2);
       return group2;
@@ -3322,6 +3323,12 @@ function createBrowserGroups(host) {
     if (!group2.connected || group2.groupId < 0) return;
     const record = { groupId: group2.groupId, state: group2.state };
     const signature = JSON.stringify(record);
+    const persisted = { ...record, chats: group2.chatTabs.map((tab) => ({ tabId: tab.id, chatPath: pathOf(tab) })).filter((tab) => tab.chatPath) };
+    const persistedSignature = JSON.stringify(persisted);
+    if (host.writeGroupState && persisted.chats.length && group2.persistedSignature !== persistedSignature) {
+      await host.writeGroupState(group2.groupId, persisted);
+      group2.persistedSignature = persistedSignature;
+    }
     for (const tab of group2.chatTabs) {
       if (group2.marked.get(tab.id) === signature) continue;
       try {
@@ -3395,6 +3402,10 @@ function createBrowserGroups(host) {
       if (!group2.connected) {
         const reads = group2.groupId < 0 ? [] : await Promise.allSettled(group2.chatTabs.map((tab) => host.readOwner(tab.id)));
         const records = reads.filter((result) => result.status === "fulfilled").map((result) => result.value).filter((record) => record?.groupId === group2.groupId);
+        if (group2.groupId >= 0 && host.readGroupState) {
+          const saved = await host.readGroupState(group2.groupId);
+          if (saved?.groupId === group2.groupId && ["starting", "running", "stopped", "failed"].includes(saved.state) && Array.isArray(saved.chats) && saved.chats.some((anchor) => group2.chatTabs.some((tab) => tab.id === anchor.tabId && pathOf(tab) && pathOf(tab) === anchor.chatPath))) records.push(saved);
+        }
         if (records.length) {
           group2.connected = true;
           if (records.some((record) => ["stopped", "failed", "starting"].includes(record.state))) group2.state = group2.phase = "stopped";
@@ -3425,7 +3436,10 @@ function createBrowserGroups(host) {
           if (!live || live.groupId !== group2.groupId) await host.startupLeft(group2);
         }
       }
-      if (!liveTabs.length && group2.state !== "starting") groups.delete(group2.groupId);
+      if (!liveTabs.length && group2.state !== "starting") {
+        groups.delete(group2.groupId);
+        if (group2.groupId >= 0) await host.deleteGroupState?.(group2.groupId);
+      }
       if (added.length || removed.length || [...next.values()].some((tab) => before.has(tab.id) && (before.get(tab.id).url !== tab.url || before.get(tab.id).title !== tab.title)) || group2.revision === 0) {
         group2.revision++;
         host.log?.("group changed", { groupId: group2.groupId, revision: group2.revision, addedTabIds: added, removedTabIds: removed });
@@ -3493,6 +3507,38 @@ function createBrowserGroups(host) {
     for (const group2 of groups.values()) group2.marked.delete(tabId2);
   }
   return { get, forChat, refresh, check, project, reportChanges, acknowledge, saveState, documentChanged, changed, targetGroup, inventory: inventory2, values: () => groups.values() };
+}
+
+// browser-recovery.js
+function createBrowserRecovery(host = {}) {
+  const blocked = /* @__PURE__ */ new Map();
+  let generation = 0;
+  const message = "Chrome ended debugger access. Explicitly resume this group with system_get_chat_context (resumeGroup=true) before reconnecting.";
+  async function assertAllowed(tabId2) {
+    if (blocked.has(tabId2) || await host.readBlock?.(tabId2) || blocked.has(tabId2))
+      throw browserError("BROWSER_DEBUGGER_RESUME_REQUIRED", message);
+  }
+  async function block(tabId2) {
+    blocked.set(tabId2, ++generation);
+    await host.writeBlock?.(tabId2, true);
+  }
+  async function resume(tabId2) {
+    const version = blocked.get(tabId2);
+    await host.writeBlock?.(tabId2, false);
+    if (blocked.get(tabId2) === version) blocked.delete(tabId2);
+    else await host.writeBlock?.(tabId2, true);
+  }
+  return { assertAllowed, block, resume, forget: resume, message };
+}
+async function boundedBrowserCommand(work, timeoutMs = 15e3) {
+  let timer;
+  try {
+    return await Promise.race([Promise.resolve().then(work), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(browserError("BROWSER_COMMAND_TIMEOUT", "Chrome did not confirm the command in time. Read the current document before further input.")), timeoutMs);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // startup-prompts.js
@@ -3641,6 +3687,7 @@ var SESSION_MESSAGES = {
 };
 function createBrowserAgent(host) {
   const tasks = /* @__PURE__ */ new Map(), targets = /* @__PURE__ */ new Map(), localTargets = /* @__PURE__ */ new Map(), statuses2 = /* @__PURE__ */ new Map();
+  const recovery = host.recovery || createBrowserRecovery();
   const targetMap = (target) => target.local ? localTargets : targets;
   const localQueue = createTabAutomationQueue();
   const queue = host.queue || localQueue.run;
@@ -3742,13 +3789,27 @@ function createBrowserAgent(host) {
     report("CDP_COMMAND_STARTED");
     try {
       const trace = localTargets.get(tabId2)?.operation ? localTargets.get(tabId2).trace : (targets.get(tabId2) || localTargets.get(tabId2))?.trace;
-      const value = await (trace ? trace.command(method, () => host.command(tabId2, method, params, childSessionId)) : host.command(tabId2, method, params, childSessionId));
+      const work = () => boundedBrowserCommand(() => host.command(tabId2, method, params, childSessionId), host.commandTimeoutMs);
+      const value = await (trace ? trace.command(method, work) : work());
+      if (owner?.error) throw browserError(owner.error.code, owner.error.message);
       report("CDP_COMMAND_COMPLETED", { durationMs: (host.monotonicNow || host.now || Date.now)() - started });
       return value;
     } catch (error5) {
       const raw = typeof error5?.message === "string" ? error5.message : typeof error5 === "string" ? error5 : "";
-      const category = /not attached|debugger.*detach|session.*closed|session.*not found/i.test(raw) ? "DEBUGGER_DETACHED" : /no tab with id|tab.*closed|target closed/i.test(raw) ? "TAB_CLOSED" : /cannot find context|execution context.*destroyed|document.*updated/i.test(raw) ? "PAGE_CHANGED" : /could not find node|no node with given id/i.test(raw) ? "STALE_NODE" : "BROWSER_UNAVAILABLE";
+      const category = ["BROWSER_COMMAND_TIMEOUT", "BROWSER_DEBUGGER_RESUME_REQUIRED", "DEBUGGER_DETACHED"].includes(error5?.code) ? error5.code : /not attached|debugger.*detach|^detached$|session.*closed|session.*not found/i.test(raw) ? "DEBUGGER_DETACHED" : /no tab with id|tab.*closed|target closed/i.test(raw) ? "TAB_CLOSED" : /cannot find context|execution context.*destroyed|document.*updated/i.test(raw) ? "PAGE_CHANGED" : /could not find node|no node with given id/i.test(raw) ? "STALE_NODE" : "BROWSER_UNAVAILABLE";
       const code = childSessionId && category === "DEBUGGER_DETACHED" ? "BROWSER_FRAME_UNAVAILABLE" : category;
+      if (!childSessionId && ["DEBUGGER_DETACHED", "BROWSER_COMMAND_TIMEOUT"].includes(code)) {
+        for (const target of [targets.get(tabId2), localTargets.get(tabId2)].filter(Boolean)) {
+          if (target.error) continue;
+          target.error = { code, message: "Chrome connection lost. Read the current document before further input." };
+          target.pageVersion = nextPageVersion();
+          target.revision++;
+          target.page.invalidate();
+          target.childSessions.clear();
+          if (!target.local) cancelForTab(target.group, tabId2);
+          else for (const task2 of tasks.values()) if (task2.caller.local && task2.tabId === tabId2) cancelTask(task2);
+        }
+      }
       report("CDP_COMMAND_FAILED", { level: "ERROR", code, exceptionType: error5?.name, durationMs: (host.monotonicNow || host.now || Date.now)() - started });
       throw browserError(code, `Chrome could not complete ${method} (${code}). Read the current document before further input.`);
     }
@@ -3832,6 +3893,7 @@ function createBrowserAgent(host) {
   }
   async function check(session, mutation = false) {
     await session.operation?.cloudGuard?.();
+    await recovery.assertAllowed(session.agentTabId);
     if (session.error) throw browserError(session.error.code, session.error.message);
     if (targetMap(session).get(session.agentTabId) !== session) throw browserError(session.local ? "PAGE_CHANGED" : "TAB_LEFT_GROUP", "The selected observation is no longer available.");
     const tab = session.local ? await readTab(session.agentTabId) : await groups.check(session.group, session.agentTabId);
@@ -3922,6 +3984,7 @@ function createBrowserAgent(host) {
       } catch {
       }
       try {
+        await check(target);
         const peer = (target.local ? targets : localTargets).get(target.agentTabId);
         if (peer?.attached && peer.domainsReady && !peer.error) {
           target.childSessions = new Map([...peer.childSessions].map(([id2, child]) => [id2, { ...child }]));
@@ -4562,27 +4625,40 @@ function createBrowserAgent(host) {
     return queue(input.tabId, async () => {
       for (let attempt = 1; ; attempt++) {
         try {
-          return await executeTargetOnce(name2, input, caller, targetGroup);
+          const result = await executeTargetOnce(name2, input, caller, targetGroup);
+          const broken = [targets.get(input.tabId), localTargets.get(input.tabId)].some((target) => ["DEBUGGER_DETACHED", "BROWSER_COMMAND_TIMEOUT"].includes(target?.error?.code));
+          if (broken) {
+            const old = targets.get(input.tabId);
+            if (old && old.attached) await dropTarget(old.group, input.tabId, old.error?.code);
+            if (localTargets.has(input.tabId)) await dropLocalTarget(input.tabId);
+          }
+          return result;
         } catch (error5) {
-          if (!recoverable || attempt !== 1 || !["DEBUGGER_DETACHED", "BROWSER_UNAVAILABLE", "BROWSER_FRAME_TIMEOUT"].includes(error5?.code) || [...tasks.values()].some((t) => t.tabId === input.tabId && !TERMINAL.has(t.status))) throw error5;
+          const connectionFailure = ["DEBUGGER_DETACHED", "BROWSER_COMMAND_TIMEOUT"].includes(error5?.code);
+          const retry = recoverable && attempt === 1 && ["DEBUGGER_DETACHED", "BROWSER_COMMAND_TIMEOUT", "BROWSER_UNAVAILABLE", "BROWSER_FRAME_TIMEOUT"].includes(error5?.code);
+          if (connectionFailure || retry) {
+            await recovery.assertAllowed(input.tabId);
+            if ([...tasks.values()].some((t) => t.tabId === input.tabId && !TERMINAL.has(t.status))) throw error5;
+            const old = targets.get(input.tabId);
+            if (old) await dropTarget(old.group, input.tabId, error5.code);
+            if (localTargets.has(input.tabId)) await dropLocalTarget(input.tabId);
+          }
+          if (!retry) throw error5;
           await caller.cloudGuard?.();
           if (!caller.local) await groups.check(caller.group, input.chatTabId, caller.chatPath);
           if (caller.local) await readTab(input.tabId);
           else await groups.check(targetGroup, input.tabId);
+          await recovery.assertAllowed(input.tabId);
           try {
             host.reliability?.("RETRY_STARTED", { requestId: caller.requestId, tool: name2, tabId: input.tabId, chatTabId: caller.chatTabId, attempt: 2, code: error5.code });
           } catch {
-          }
-          const old = (caller.local ? localTargets : targets).get(input.tabId);
-          if (old) {
-            if (caller.local) await dropLocalTarget(input.tabId);
-            else await dropTarget(old.group, input.tabId, error5.code);
           }
         }
       }
     });
   }
   async function executeTargetOnce(name2, input, caller, targetGroup) {
+    await recovery.assertAllowed(input.tabId);
     if (!caller.local) await groups.check(caller.group, input.chatTabId, caller.chatPath);
     const live = caller.local ? await readTab(input.tabId) : await groups.check(targetGroup, input.tabId);
     if (caller.local && !caller.readOnly) await assertCodexControl(live);
@@ -4699,6 +4775,8 @@ function createBrowserAgent(host) {
     } else if (["Accessibility.nodesUpdated", "Accessibility.loadComplete", "DOM.documentUpdated"].includes(method)) session.revision += 1;
   }
   async function onRemoved(tabId2) {
+    await recovery.forget(tabId2).catch(() => {
+    });
     await dropLocalTarget(tabId2);
     for (const group2 of groups.values()) if (group2.members.has(tabId2) || group2.startup?.chatTabId === tabId2) {
       cancelForTab(group2, tabId2);
@@ -4709,23 +4787,36 @@ function createBrowserAgent(host) {
     await groups.changed();
   }
   async function onDetached(source, reason) {
+    const code = reason === "target_closed" ? "TAB_CLOSED" : reason === "canceled_by_user" ? "DEBUGGER_CANCELLED_BY_USER" : "DEBUGGER_DETACH_UNKNOWN";
+    const target = targets.get(source.tabId), local = localTargets.get(source.tabId);
     try {
-      host.reliability?.("DEBUGGER_DETACHED", { tabId: source.tabId, code: reason === "target_closed" ? "TAB_CLOSED" : "DEBUGGER_DETACHED", level: "WARN" });
+      host.reliability?.("DEBUGGER_DETACHED", { tabId: source.tabId, groupId: target?.group?.groupId, code, level: "WARN" });
     } catch {
     }
-    const local = localTargets.get(source.tabId);
+    try {
+      host.diagnostic?.({ stage: "target.detachReason", code, tabId: source.tabId, groupId: target?.group?.groupId });
+    } catch {
+    }
+    if (reason === "target_closed") return onRemoved(source.tabId);
+    const persist = recovery.block(source.tabId);
+    if (target) {
+      target.attached = false;
+      target.controlReady = false;
+      target.domainsReady = false;
+      cancelForTab(target.group, source.tabId);
+      target.pageVersion = nextPageVersion();
+      target.revision++;
+      target.page.invalidate();
+      target.childSessions.clear();
+      target.error = { code: "DEBUGGER_DETACHED", message: recovery.message };
+      target.trace.event("target.detached", { code: "DEBUGGER_DETACHED", tabId: source.tabId });
+    }
     if (local) {
       local.attached = false;
       await dropLocalTarget(source.tabId);
     }
-    const target = targets.get(source.tabId);
-    if (!target?.attached) return;
-    target.attached = false;
-    if (reason === "target_closed") return onRemoved(source.tabId);
-    cancelForTab(target.group, source.tabId);
-    target.error = { code: "DEBUGGER_DETACHED", message: "Chrome detached this participant's debugger. Other group tabs remain available; move this tab out and back to reconnect." };
-    target.trace.event("target.detached", { code: "DEBUGGER_DETACHED", tabId: source.tabId });
-    await host.updateStatus?.([source.tabId], { state: "failed", phase: "failed", statusMessage: target.error.message, error: target.error });
+    await persist;
+    if (target && targets.get(source.tabId) === target && target.error) await host.updateStatus?.([source.tabId], { state: "failed", phase: "failed", statusMessage: target.error.message, error: target.error });
   }
   async function onUpdated(tabId2, change) {
     if (change.status === "complete" || Object.hasOwn(change, "url")) groups.documentChanged(tabId2);
@@ -4754,6 +4845,17 @@ function createBrowserAgent(host) {
       group2.error = null;
       await groups.refresh(group2);
     }
+    const chatPath = group2.members.get(chatTabId2)?.chatPath;
+    for (const tabId2 of [...group2.members.keys()]) await queue(tabId2, async () => {
+      checkPending();
+      await groups.check(group2, chatTabId2, chatPath);
+      await groups.check(group2, tabId2);
+      checkPending();
+      await recovery.resume(tabId2);
+      const target = group2.targets.get(tabId2);
+      if (["DEBUGGER_DETACHED", "BROWSER_COMMAND_TIMEOUT"].includes(target?.error?.code)) await dropTarget(group2, tabId2, target.error.code);
+    });
+    await groups.refresh(group2);
     groups.acknowledge(group2, chatTabId2);
     return { chatTabId: chatTabId2, group: groups.project(group2, chatTabId2) };
   }
@@ -8018,7 +8120,12 @@ var debuggerLeases = createDebuggerLeases({
     }
   }
 });
+var browserRecovery = createBrowserRecovery({
+  readBlock: async (tabId2) => Boolean((await chrome.storage.session.get("rtDebuggerBlocked:" + tabId2))["rtDebuggerBlocked:" + tabId2]),
+  writeBlock: (tabId2, blocked) => blocked ? chrome.storage.session.set({ ["rtDebuggerBlocked:" + tabId2]: true }) : chrome.storage.session.remove("rtDebuggerBlocked:" + tabId2)
+});
 async function cdpAttach(tabId2) {
+  await browserRecovery.assertAllowed(tabId2);
   await debuggerLeases.attach(tabId2);
 }
 async function cdpDetach(tabId2) {
@@ -10017,7 +10124,7 @@ async function logBrowserTabState(trace, tabId2, point) {
       record.windowFocused = null;
     }
     try {
-      const evaluated = await trace.command("Runtime.evaluate", () => chrome.debugger.sendCommand(
+      const evaluated = await trace.command("Runtime.evaluate", () => boundedBrowserCommand(() => chrome.debugger.sendCommand(
         { tabId: tabId2 },
         "Runtime.evaluate",
         {
@@ -10025,7 +10132,7 @@ async function logBrowserTabState(trace, tabId2, point) {
           returnByValue: true,
           awaitPromise: false
         }
-      ));
+      )));
       Object.assign(record, evaluated?.result?.value || {});
     } catch {
       record.cdpState = "unavailable";
@@ -10037,6 +10144,7 @@ async function logBrowserTabState(trace, tabId2, point) {
 }
 var browserOwner = createBrowserOwner({ getTab: (id2) => chrome.tabs.get(id2), execute: (options) => chrome.scripting.executeScript(options) });
 var browserAgent = createBrowserAgent({
+  recovery: browserRecovery,
   reliability: (event, fields2) => reliabilityTrace.add(event, fields2),
   onStep: ({ groupId, tabId: tabId2, index, action, elapsedMs, outcome, code }) => browserTimingSessions.timing({
     groupId,
@@ -10051,6 +10159,9 @@ var browserAgent = createBrowserAgent({
   }),
   readOwner: (tabId2) => browserOwner.read(tabId2),
   writeOwner: (tabId2, record) => browserOwner.write(tabId2, record),
+  readGroupState: async (groupId) => (await chrome.storage.session.get("rtGroupState:" + groupId))["rtGroupState:" + groupId],
+  writeGroupState: (groupId, record) => chrome.storage.session.set({ ["rtGroupState:" + groupId]: record }),
+  deleteGroupState: (groupId) => chrome.storage.session.remove("rtGroupState:" + groupId),
   queryChatTabs: () => chrome.tabs.query({ url: ["https://chatgpt.com/*", "https://gemini.google.com/*"] }),
   diagnostic: (value) => recordSystemDiagnostic({ ...value, source: "browser", level: /Skipped|skipped|visual|enrich/i.test(value.stage) ? "warning" : "error", message: `Browser stage ${value.stage} failed or omitted content.` }),
   id: createAsyncTaskId,
@@ -10089,7 +10200,7 @@ var browserAgent = createBrowserAgent({
     await logBrowserTabState(trace, tabId2, "agent.beforeWaitReady");
     const result = await waitForBrowserDocument({
       getTab: (id2) => chrome.tabs.get(id2),
-      command: (id2, method, params) => trace.command(method, () => chrome.debugger.sendCommand({ tabId: id2 }, method, params)),
+      command: (id2, method, params) => trace.command(method, () => boundedBrowserCommand(() => chrome.debugger.sendCommand({ tabId: id2 }, method, params))),
       onWaiting: (elapsedSeconds) => consoleAction("[ResearchTube Browser] waiting for site document", { elapsedSeconds })
     }, tabId2, checkStarting);
     await logBrowserTabState(trace, tabId2, "agent.documentReady");
@@ -10131,7 +10242,7 @@ var browserAgent = createBrowserAgent({
         await chatCommand("Runtime.enable");
         await chatCommand("Emulation.setFocusEmulationEnabled", { enabled: true });
         await chatCommand("Page.setWebLifecycleState", { state: "active" });
-        await trace.span("chat.document", () => waitForBrowserDocument({ getTab: (id2) => chrome.tabs.get(id2), command: (id2, method, params) => trace.command(method, () => chrome.debugger.sendCommand({ tabId: id2 }, method, params)), onWaiting: (elapsedSeconds) => consoleAction("[ResearchTube Browser] waiting for ChatGPT document", { elapsedSeconds }) }, tabId2, checkStarting, { requiredOrigin: "https://chatgpt.com" }));
+        await trace.span("chat.document", () => waitForBrowserDocument({ getTab: (id2) => chrome.tabs.get(id2), command: (id2, method, params) => trace.command(method, () => boundedBrowserCommand(() => chrome.debugger.sendCommand({ tabId: id2 }, method, params))), onWaiting: (elapsedSeconds) => consoleAction("[ResearchTube Browser] waiting for ChatGPT document", { elapsedSeconds }) }, tabId2, checkStarting, { requiredOrigin: "https://chatgpt.com" }));
         await logBrowserTabState(trace, tabId2, "chat.documentReady");
         await onPhase("waitingForComposer");
         await cdpWaitForTextComposer(tabId2, 12e4, { checkCancelled: checkStarting, requireComplete: false });

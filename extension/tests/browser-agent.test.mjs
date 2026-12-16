@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {fixture,initialTree} from './fixtures/browser-agent-fixture.mjs';
 import {createBrowserAgent,waitForBrowserDocument,waitForBrowserConversation,browserStudyGroupTitle} from '../browser-agent.js';
+import {createBrowserRecovery,boundedBrowserCommand} from '../browser-recovery.js';
 import {browserToolDefinitions,validateBrowserInput} from '../browser-tools.js';
 import {assertSchema} from './fixtures/schema-check.mjs';
 const definitions=browserToolDefinitions();
@@ -246,7 +247,72 @@ assert.ok(!closeStartupSite.events.some(e=>e[0]==='prompt'));
 const detached=fixture();await detached.agent.start(10);await detached.agent.onDetached({tabId:21},'canceled_by_user');
 assert.equal((await detached.run('site_list_tabs')).group.tabs.find(t=>t.tabId===21).error.code,'DEBUGGER_DETACHED');
 assert.equal(detached.agent.localStatus(22).state,'running');
+{
+  const priorAttachCount=detached.events.filter(e=>e[0]==="attach").length;
+  await assert.rejects(detached.run("site_read"),{code:"BROWSER_DEBUGGER_RESUME_REQUIRED"});
+  assert.equal(detached.events.filter(e=>e[0]==="attach").length,priorAttachCount);
+  await detached.agent.connectGroup(22);
+  await detached.run("site_read");
+  assert.equal(detached.events.filter(e=>e[0]==="attach").length,priorAttachCount+1);
+}
+{
+  const transient=fixture();await transient.agent.start(10);
+  const transientCommand=transient.host.command;let transientFail=true;
+  transient.host.command=async(...args)=>{if(transientFail&&args[1]==="Page.getFrameTree"){transientFail=false;throw Error("Debugger is not attached");}return transientCommand(...args);};
+  await transient.run("site_read");
+  assert.equal(transient.events.filter(e=>e[0]==="attach").length,2);
+}
 
+
+// Fault injection: cancellation survives a worker restart, not just a Map.
+{
+ const persistent=new Set();
+ const storage={readBlock:async id=>persistent.has(id),writeBlock:async(id,value)=>{if(value)persistent.add(id);else persistent.delete(id);}};
+ const first=createBrowserRecovery(storage);
+ await first.block(21);
+ const restarted=createBrowserRecovery(storage);
+ await assert.rejects(restarted.assertAllowed(21),{code:"BROWSER_DEBUGGER_RESUME_REQUIRED"});
+ await restarted.assertAllowed(22);
+ await restarted.resume(21);
+ await createBrowserRecovery(storage).assertAllowed(21);
+}
+// The page-world mirrors can vanish across worker restart and page reload.
+{
+ const durable=fixture();await durable.agent.start(10);
+ await durable.run("site_session_stop");
+ durable.ownerMarkers.clear();
+ const restarted=createBrowserAgent(durable.host);
+ const status=await restarted.execute("site_list_tabs",{chatTabId:22});
+ assert.equal(status.group.state,"stopped");
+ await assert.rejects(restarted.execute("site_read",{chatTabId:22,tabId:21}),{code:"BROWSER_SESSION_STOPPED"});
+ await restarted.connectGroup(22);
+ assert.equal((await restarted.execute("site_list_tabs",{chatTabId:22})).group.state,"running");
+}
+// A hung mutation is uncertain. It must not be replayed, even on reconnect.
+{
+ const hung=fixture();await hung.agent.start(10);await hung.run("site_read");
+ hung.host.commandTimeoutMs=5;
+ const original=hung.host.command;let dispatched=0;
+ hung.host.command=async(...args)=>{
+   if(args[1]==="Input.dispatchMouseEvent"&&args[2].type==="mouseWheel"){dispatched++;return new Promise(()=>{});}
+   return original(...args);
+ };
+ const result=await hung.run("site_interact",{steps:[{action:"scroll",direction:"down",amount:100}]});
+ assert.equal(dispatched,1);
+ assert.equal(result.failedStep.code,"BROWSER_COMMAND_TIMEOUT");
+ assert.equal(result.failedStep.diagnostics.safeToRetry,false);
+ assert.equal(result.observeAgain,true);
+ await hung.run("site_read");
+ assert.equal(dispatched,1);
+ assert.equal(hung.events.filter(e=>e[0]==="attach").length,2);
+}
+// Late completion cannot replace the timeout outcome.
+{
+ let finish;
+ const pending=boundedBrowserCommand(()=>new Promise(resolve=>{finish=resolve;}),5);
+ await assert.rejects(pending,{code:"BROWSER_COMMAND_TIMEOUT"});
+ finish("late");
+}
 // Background readiness and temporary ChatGPT addresses retain their guards.
 let time=0,reads=0;
 const readyHost={now:()=>time,sleep:async ms=>{time+=ms;},getTab:async()=>({url:'https://site.test/slow',status:'loading'}),command:async()=>{reads++;return {result:{value:time>=60000}};}};
