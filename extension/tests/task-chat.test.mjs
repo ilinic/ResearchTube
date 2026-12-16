@@ -11,7 +11,7 @@ const extract = (text, name) => {
   assert.ok(match, name);
   return text.slice(match.index, text.indexOf("\n}\n", match.index) + 3);
 };
-assert.equal(repeatPrompt("ResearchTube timer tsk_-SLACt_asg tick 66",458457262),"ResearchTube timer tsk_-SLACt_asg tick 66 completed. Continue saved authorized task; use verified chatTabId: 458457262; no new timer.");
+assert.match(repeatPrompt("ResearchTube timer tsk_-SLACt_asg tick 66",458457262),/^ResearchTube timer tsk_-SLACt_asg tick 66; .*saved authorized.*verified chatTabId: 458457262; /);
 assert.equal(normalizeTaskTabId(undefined), null);
 assert.equal(normalizeTaskTabId(42), 42);
 for (const value of [-1, 1.2, "42", true, Infinity]) assert.throws(() => normalizeTaskTabId(value), { code: "INVALID_ARGUMENT" });

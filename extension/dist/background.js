@@ -1913,7 +1913,82 @@ function authorizeChatComposerText(token, text3) {
 }
 
 // task-chat.js
-var repeatPrompt = (marker, chatTabId2) => marker + " completed. Continue saved authorized task; use verified chatTabId: " + chatTabId2 + "; no new timer.";
+var repeatActions = [
+  "Continue saved authorized task",
+  "Resume saved authorized task",
+  "Proceed with saved authorized work",
+  "Carry on with saved authorized work",
+  "Resume saved authorized work",
+  "Continue saved authorized work",
+  "Advance the saved authorized task",
+  "Advance the saved authorized work",
+  "Pick up the saved authorized task",
+  "Pick up the saved authorized work",
+  "Return to the saved authorized task",
+  "Return to the saved authorized work",
+  "Carry forward the saved authorized task",
+  "Carry forward the saved authorized work",
+  "Keep working on the saved authorized task",
+  "Keep working on the saved authorized work",
+  "Continue executing the saved authorized task",
+  "Resume executing the saved authorized task",
+  "Continue the saved authorized assignment",
+  "Resume the saved authorized assignment"
+];
+var repeatContext = [
+  "use verified chatTabId: ",
+  "verified chatTabId: ",
+  "use current verified chatTabId: ",
+  "current verified chatTabId: ",
+  "use live verified chatTabId: ",
+  "live verified chatTabId: ",
+  "use this verified chatTabId: ",
+  "use exact verified chatTabId: ",
+  "pass verified chatTabId: ",
+  "pass current verified chatTabId: ",
+  "route via verified chatTabId: ",
+  "work via verified chatTabId: ",
+  "use only verified chatTabId: ",
+  "tools: verified chatTabId: ",
+  "for tools use verified chatTabId: ",
+  "for chat tools: verified chatTabId: ",
+  "use refreshed verified chatTabId: ",
+  "refreshed verified chatTabId: ",
+  "use supplied verified chatTabId: ",
+  "supplied verified chatTabId: "
+];
+var repeatConstraints = [
+  "no new timer",
+  "do not start a new timer",
+  "do not create a timer",
+  "keep the existing timer",
+  "reuse the existing timer",
+  "use the existing timer",
+  "keep this timer",
+  "reuse this timer",
+  "use this timer",
+  "no additional timer",
+  "no second timer",
+  "no extra timer",
+  "never start another timer",
+  "never create another timer",
+  "do not create another timer",
+  "do not start another timer",
+  "do not add a timer",
+  "avoid another timer",
+  "keep only this timer",
+  "retain the current timer"
+];
+var REPEAT_PROMPT_VARIANTS = repeatActions.length * repeatContext.length * repeatConstraints.length;
+function repeatPrompt(marker, chatTabId2) {
+  const tick = BigInt(marker.match(/ tick ([1-9][0-9]*)$/)?.[1] || "1");
+  let index = Number((tick - 1n) * 3679n % BigInt(REPEAT_PROMPT_VARIANTS));
+  const action = repeatActions[index % repeatActions.length];
+  index = Math.floor(index / repeatActions.length);
+  const context2 = repeatContext[index % repeatContext.length];
+  const constraint = repeatConstraints[Math.floor(index / repeatContext.length)];
+  return marker + "; " + action + "; " + context2 + chatTabId2 + "; " + constraint + ".";
+}
 function timerChatAddress(value) {
   try {
     const url = new URL(value);
@@ -14109,7 +14184,7 @@ async function scheduledChatState(tabId2) {
     const markerOf = (message, pattern) => [message.text, message.raw].map((t) => t.match(pattern)?.[1]).find(Boolean) || null;
     const rolloverMarkers = [...new Set(users.slice(-30).map((m) => markerOf(m, rolloverPattern)).filter(Boolean))];
     const taskMarkers = users.slice(-30).map((m) => markerOf(m, taskPattern)).filter(Boolean);
-    const timerMarkers = [...new Set([native, structured, headingRecords].flatMap((sequence) => sequence.filter((m) => m.role === "user").slice(-30).flatMap((m) => [m.text, m.raw].map((t) => t.match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+(?= completed\.)/)?.[0]).filter(Boolean))))];
+    const timerMarkers = [...new Set([native, structured, headingRecords].flatMap((sequence) => sequence.filter((m) => m.role === "user").slice(-30).flatMap((m) => [m.text, m.raw].map((t) => t.match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+(?= completed\.|;)/)?.[0]).filter(Boolean))))];
     const contextMarkers = users.slice(-30).filter((m) => markerOf(m, taskPattern)).flatMap((m) => Array.from((m.text || m.raw).matchAll(/^\[ResearchTube context ([a-f0-9]{64})\]$/gm), (match) => match[1]));
     const acknowledged = /* @__PURE__ */ new Set(), respondedTasks = /* @__PURE__ */ new Set();
     let visibleHistoryBytes = 0;

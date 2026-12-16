@@ -1,4 +1,11 @@
-# MCP tool reference
+*** Begin Patch
+*** Update File: ResearchTube-recovery-20261216/docs/TOOLS.md
+@@
+-Timers live in Extension local storage, keyed by the canonical ChatGPT conversation address. Start uses the verified live tab to obtain that address, but does not persist its numeric tab ID. A successful browser-wide scan proving the conversation is no longer open deletes its timer, including migrated old records.
++The extension's per-operation settings and internal routing names are `timer_start`, `timer_status`, and `timer_cancel`; invoke them through the public `timer` tool as above.
++
++Timers live in Extension local storage, keyed by the canonical ChatGPT conversation address. Start uses the verified live tab to obtain that address, but does not persist its numeric tab ID. A successful browser-wide scan proving the conversation is no longer open deletes its timer, including migrated old records.
+*** End Patch# MCP tool reference
 
 This is a behavioral index, not a duplicate of the JSON Schemas. Exact schemas and defaults are authoritative in the owning Extension modules: `background.js`, `browser-tools.js`, `storyboards.js`, `timers.js` and `artifact-tools.js`. Custom tools come from their package manifests. See [Development](DEVELOPMENT.md) for ownership.
 

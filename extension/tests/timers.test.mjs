@@ -4,7 +4,7 @@ import { CORE_OPERATIONS } from '../core-tools.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { TIMER_TOOL_NAMES, timerDefinitions, validateTimerInput, normalizeTimerResult, timerTaskSchema } from '../timers.js';
-import { normalizeTaskTabId, repeatPrompt, createTaskCompletionDelivery, timerChatAddress, selectRepeatingTimerTarget } from "../task-chat.js";
+import { normalizeTaskTabId, repeatPrompt, REPEAT_PROMPT_VARIANTS, createTaskCompletionDelivery, timerChatAddress, selectRepeatingTimerTarget } from "../task-chat.js";
 import { pruneCompletedTasks } from '../task-history.js';
 
 assert.deepEqual(TIMER_TOOL_NAMES, ['timer_start', 'timer_status', 'timer_cancel']);
@@ -106,9 +106,9 @@ console.log('timers, task retention, routes and developer defaults: ok');
   clock+=10000;await delivery.tick();
   const marker="ResearchTube timer "+id+" tick 1";
   assert.deepEqual(sent,[repeatPrompt(marker,43)]);
-  assert.equal(sent[0],marker+" completed. Continue saved authorized task; use verified chatTabId: 43; no new timer.");
+  assert.equal(sent[0],marker+"; Continue saved authorized task; use verified chatTabId: 43; no new timer.");
   assert.ok(!sent[0].includes("\n"));
-  assert.equal(sent[0].match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+(?= completed\.)/)?.[0],marker);
+  assert.equal(sent[0].match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+(?=;)/)?.[0],marker);
   clock+=10000;markers=[marker];await delivery.tick();
   assert.equal(sent.length,1,"acknowledgement must not resend a committed tick");
   assert.equal((await delivery.repeatingStatus(id)).fireCount,1);
@@ -168,3 +168,37 @@ console.log('timers, task retention, routes and developer defaults: ok');
  assert.equal(stored.length,0);assert.equal(sent.length,1,"deleted timer cannot revive on restart");
 }
 console.log("Canonical timer address: query/hash ignored, old records migrated, missing chats deleted before deadline, duplicate/pending/error safe, new tab delivery: ok");
+
+// Check the actual acknowledgement regex shipped in scheduledChatState,
+// including old in-flight notifications created before the upgrade.
+{
+ const parserLine=source.split("\n").find(line=>line.includes("const timerMarkers="));
+ const parserStart=parserLine.indexOf("/^ResearchTube timer");
+ const parserSource=parserLine.slice(parserStart,parserLine.indexOf(")?.[0]",parserStart));
+ const parser=vm.runInNewContext(parserSource);
+ const makeMarker=n=>"ResearchTube timer tsk_abcdefghij tick "+n;
+ assert.equal(REPEAT_PROMPT_VARIANTS,8000);
+ const variants=new Set();
+ let maxLength=0;
+ for(let i=1;i<=REPEAT_PROMPT_VARIANTS;i++){
+   const marker=makeMarker(i),prompt=repeatPrompt(marker,458457262);
+   assert.equal(prompt.match(parser)?.[0],marker);
+   assert.equal(prompt,repeatPrompt(marker,458457262),"same tick remains deterministic on restart");
+   assert.ok(!prompt.includes("completed"));
+   assert.ok(!prompt.includes("\n"));
+   assert.match(prompt,/saved authorized/);
+   assert.match(prompt,/verified chatTabId: 458457262;/);
+   const instruction=prompt.slice(marker.length+2);
+   assert.ok(!variants.has(instruction),"instruction repeated at tick "+i);
+   variants.add(instruction);
+   maxLength=Math.max(maxLength,prompt.length);
+ }
+ assert.equal(variants.size,8000);
+ assert.ok(maxLength<=180,"single short line");
+ assert.equal(repeatPrompt(makeMarker(8001),42).split("; ").slice(1).join("; "),repeatPrompt(makeMarker(1),42).split("; ").slice(1).join("; "));
+ const old=makeMarker(999)+" completed. Continue saved authorized task; use verified chatTabId: 42; no new timer.";
+ assert.equal(old.match(parser)?.[0],makeMarker(999));
+ assert.equal((makeMarker(999)+"0x").match(parser),null);
+ assert.equal(("Quoted "+old).match(parser),null);
+ console.log("Timer wording: "+variants.size+" unique instructions, max "+maxLength+" chars, old and new ACK markers: ok");
+}
