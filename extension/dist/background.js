@@ -1913,6 +1913,7 @@ function authorizeChatComposerText(token, text3) {
 }
 
 // task-chat.js
+var repeatPrompt = (marker, chatTabId2) => marker + " completed. Continue saved authorized task; use verified chatTabId: " + chatTabId2 + "; no new timer.";
 var taskTabSchema = { type: "integer", minimum: 0, description: "Optional ChatGPT tabId from the startup prompt (use chatTabId in a Study this site prompt). On completion notify this tab only if idle; omit for no wake-up." };
 function normalizeTaskTabId(value) {
   if (value === void 0 || value === null) return null;
@@ -2085,7 +2086,7 @@ function createTaskCompletionDelivery(host) {
     };
     delivering.set(record.taskId, target.tabId);
     try {
-      const result = await host.send(target.tabId, { completionText: marker + " completed. Continue the ongoing authorized task using its saved memory. This repeating timer will notify again automatically; do not create another timer.\n\nResearchTube verified the current chatTabId: " + target.tabId + ". Use this exact ID for site_list_tabs/site_read and other chat-scoped tools. If you need the group, call system_get_chat_context with this explicit chatTabId. Never use a tab ID saved in an older checkpoint. If rejected, reidentify this chat.", chatPath: target.chatPath, scheduled: true, planned: true, beforeSend: guard, beforeInsert: guard, beforeDispatch: guard });
+      const result = await host.send(target.tabId, { completionText: repeatPrompt(marker, target.tabId), chatPath: target.chatPath, scheduled: true, planned: true, beforeSend: guard, beforeInsert: guard, beforeDispatch: guard });
       if (record.status !== "working") return;
       if (result?.sent) acknowledged();
       else {

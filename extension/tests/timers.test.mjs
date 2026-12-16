@@ -4,7 +4,7 @@ import { CORE_OPERATIONS } from '../core-tools.js';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { TIMER_TOOL_NAMES, timerDefinitions, validateTimerInput, normalizeTimerResult, timerTaskSchema } from '../timers.js';
-import { normalizeTaskTabId } from "../task-chat.js";
+import { normalizeTaskTabId, repeatPrompt, createTaskCompletionDelivery } from "../task-chat.js";
 import { pruneCompletedTasks } from '../task-history.js';
 
 assert.deepEqual(TIMER_TOOL_NAMES, ['timer_start', 'timer_status', 'timer_cancel']);
@@ -91,3 +91,24 @@ assert.equal(prefs.enabledByName.new_builtin,true);assert.equal(prefs.enabledByN
 assert.ok(!Object.hasOwn(storage.mcpToolPreferences,'newToolsEnabledByDefault'));
 developerDefault=true; prefs=await ctx.mcpToolPreferences(); assert.equal(prefs.enabledByName.new_custom,false);
 console.log('timers, task retention, routes and developer defaults: ok');
+
+// Short tick prompt retains the exact completion marker for uncertain-send ACK.
+{
+  let clock=1795764000000, stored=[], sent=[], markers=[];
+  const id="tsk_abcdefghij";
+  const host={now:()=>clock,id:()=>id,historyLimit:()=>2,load:async()=>structuredClone(stored),save:async v=>{stored=structuredClone(v);},schedule(){},
+    resolveTarget:async()=>({tabId:43,conversationId:"chat-a",chatPath:"/c/chat-a"}),
+    inspect:async()=>({ready:true,draft:false,generating:false,timerMarkers:markers}),
+    send:async(tabId,options)=>{await options.beforeSend();sent.push(options.completionText);return {sent:false,committed:true};}};
+  const delivery=createTaskCompletionDelivery(host);
+  await delivery.startRepeating({tabId:43,conversationId:"chat-a",intervalMs:10000,timeZone:"Pacific/Auckland"});
+  clock+=10000;await delivery.tick();
+  const marker="ResearchTube timer "+id+" tick 1";
+  assert.deepEqual(sent,[repeatPrompt(marker,43)]);
+  assert.equal(sent[0],marker+" completed. Continue saved authorized task; use verified chatTabId: 43; no new timer.");
+  assert.ok(!sent[0].includes("\n"));
+  assert.equal(sent[0].match(/^ResearchTube timer tsk_[A-Za-z0-9_-]{10} tick \d+(?= completed\.)/)?.[0],marker);
+  clock+=10000;markers=[marker];await delivery.tick();
+  assert.equal(sent.length,1,"acknowledgement must not resend a committed tick");
+  assert.equal((await delivery.repeatingStatus(id)).fireCount,1);
+}

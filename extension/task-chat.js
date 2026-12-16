@@ -1,5 +1,8 @@
 import { resolveChatComposer } from "./chat-composer.js";
 
+// Keep the completion marker unchanged for crash-safe acknowledgement.
+export const repeatPrompt = (marker, chatTabId) => marker+" completed. Continue saved authorized task; use verified chatTabId: "+chatTabId+"; no new timer.";
+
 // Optional chat context lives on task records; no task-ID/tab-ID routing table.
 export const taskTabSchema = { type: "integer", minimum: 0, description: "Optional ChatGPT tabId from the startup prompt (use chatTabId in a Study this site prompt). On completion notify this tab only if idle; omit for no wake-up." };
 export function normalizeTaskTabId(value) {
@@ -124,7 +127,7 @@ export function createTaskCompletionDelivery(host) {
     };
     delivering.set(record.taskId,target.tabId);
     try{
-      const result=await host.send(target.tabId,{completionText:marker+" completed. Continue the ongoing authorized task using its saved memory. This repeating timer will notify again automatically; do not create another timer.\n\nResearchTube verified the current chatTabId: "+target.tabId+". Use this exact ID for site_list_tabs/site_read and other chat-scoped tools. If you need the group, call system_get_chat_context with this explicit chatTabId. Never use a tab ID saved in an older checkpoint. If rejected, reidentify this chat.",chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
+      const result=await host.send(target.tabId,{completionText:repeatPrompt(marker,target.tabId),chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
       if(record.status!=="working")return;
       if(result?.sent)acknowledged();
       else {record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";defer(record.repeatPhase==="uncertain"?"TIMER_SEND_UNCERTAIN":"TIMER_SEND_DEFERRED");}

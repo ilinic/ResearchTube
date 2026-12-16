@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createTaskCompletionDelivery, normalizeTaskTabId, installComposerWatchdog } from "../task-chat.js";
+import { createTaskCompletionDelivery, normalizeTaskTabId, installComposerWatchdog, repeatPrompt } from "../task-chat.js";
 
 const source = await readFile(new URL("../background.js", import.meta.url), "utf8");
 const bundle = await readFile(new URL("../dist/background.js", import.meta.url), "utf8");
@@ -11,6 +11,7 @@ const extract = (text, name) => {
   assert.ok(match, name);
   return text.slice(match.index, text.indexOf("\n}\n", match.index) + 3);
 };
+assert.equal(repeatPrompt("ResearchTube timer tsk_-SLACt_asg tick 66",458457262),"ResearchTube timer tsk_-SLACt_asg tick 66 completed. Continue saved authorized task; use verified chatTabId: 458457262; no new timer.");
 assert.equal(normalizeTaskTabId(undefined), null);
 assert.equal(normalizeTaskTabId(42), 42);
 for (const value of [-1, 1.2, "42", true, Infinity]) assert.throws(() => normalizeTaskTabId(value), { code: "INVALID_ARGUMENT" });
