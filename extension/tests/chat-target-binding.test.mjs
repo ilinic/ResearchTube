@@ -16,7 +16,7 @@ function worker({initialStorage={},initialNow=Date.now()}={}) {
  let listener;
  let now=initialNow;
  const tabs=new Map([[42,{...tabA}],[81,{...tabB}]]),ownerPages=new Map();
- const storage=JSON.parse(JSON.stringify(initialStorage)),alarms=new Map(),mutations=[],queries=[],logs=[];
+ const storage=JSON.parse(JSON.stringify(initialStorage)),sessionStorage={},alarms=new Map(),mutations=[],queries=[],logs=[];
  class Clock extends Date {static now(){return now;}}
  const context=vm.createContext({URL,Intl,TextEncoder,TextDecoder,AbortController,structuredClone,crypto:webcrypto,Date:Clock,performance:{now:()=>now-initialNow},setTimeout,clearTimeout,
   console:{info(line){logs.push(line);},warn(){},error(){}},
@@ -28,7 +28,7 @@ function worker({initialStorage={},initialNow=Date.now()}={}) {
     if(!page){page=vm.createContext({location:{origin:new URL(tabs.get(options.target.tabId).url).origin}});ownerPages.set(options.target.tabId,page);}
     page.record=options.args?.[0];return [{result:vm.runInContext('('+options.func.toString()+')(record)',page)}];
    }},
-   storage:{local:{get:async()=>storage,set:async value=>Object.assign(storage,value)}}}
+   storage:{local:{get:async()=>storage,set:async value=>Object.assign(storage,value)},session:{get:async key=>({[key]:sessionStorage[key]}),set:async value=>Object.assign(sessionStorage,value),remove:async key=>{delete sessionStorage[key];}}}}
  });
  vm.runInContext(bundle,context);
  context.configuredToolLimits=async()=>({mediaToChatMaxFiles:5});
@@ -333,6 +333,9 @@ assert.equal(groupStart.result._meta,undefined);
 assert.equal(groupStart.result.structuredContent.chatTabId,42);
 assert.deepEqual(JSON.parse(JSON.stringify(groupStart.result.structuredContent.group.tabs.map(tab=>tab.tabId))),[42,51]);
 assert.equal(groupWorker.mutations.length,0);
+await groupWorker.context.browserAgent.execute("site_session_stop",{chatTabId:42});
+assert.equal((await callContext({chatTabId:42})).result.structuredContent.group.state,"stopped");
+assert.equal((await callContext({chatTabId:42,resumeGroup:true})).result.structuredContent.group.state,"running");
 const widgetStart=await callContext({});
 assert.equal(widgetStart.result.structuredContent.status,'working');
 const widgetMeta=widgetStart.result._meta['researchtube/chatTarget'];
@@ -343,5 +346,5 @@ assert.equal(widgetStatus.result.structuredContent.status,'completed');
 const noGroup=worker();const noGroupStart=await noGroup.context.handleMcpRequest({id:11,method:'tools/call',params:{name:'system_get_chat_context',arguments:{chatTabId:42}}});
 assert.equal(noGroupStart.result.structuredContent.status,'completed');
 const diagnosticResult=await noGroup.context.handleMcpRequest({id:12,method:'tools/call',params:{name:'system_get_diagnostics',arguments:{}}});
-assert.deepEqual(JSON.parse(JSON.stringify(noGroupStart.result.structuredContent.group.tabs.map(tab=>tab.tabId))),[42]);
+assert.equal(noGroupStart.result.structuredContent.group,null);
 console.log('Group context: legacy routing, widget discovery, preserved Composer and failure diagnostics passed');

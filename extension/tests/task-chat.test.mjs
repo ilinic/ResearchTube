@@ -209,13 +209,13 @@ const pending=new Function("deps","with(deps){return ("+extract(source,"schedule
 assert.equal(await pending(42),null);
 calls.set(81,1); assert.equal(await pending(42),null); calls.clear();
 calls.set(42,1); assert.equal(await pending(42),"MCP_CALL_RUNNING"); calls.clear();
-calls.set(null,1); assert.equal(await pending(42),"MCP_CALL_UNBOUND"); calls.clear();
+calls.set(null,1); assert.equal(await pending(42),null,"unbound work does not block unrelated chats"); calls.clear();
 browserPending=true; assert.equal(await pending(42),"BROWSER_TASK_RUNNING"); browserPending=false;
 artifactPending=true; assert.equal(await pending(42),"ARTIFACT_TASK_RUNNING"); artifactPending=false;
 deliveryPending=true; assert.equal(await pending(42),"TASK_COMPLETION_PENDING"); deliveryPending=false;
 media.set("upload",{status:"working",target:{tabId:42}});
 assert.equal(await pending(42),"MEDIA_DELIVERY_PENDING"); media.clear();
-library.set("store",{status:"working",tabId:null}); assert.equal(await pending(42),"LIBRARY_DELIVERY_UNBOUND"); library.clear();
+library.set("store",{status:"working",tabId:null}); assert.equal(await pending(42),null); library.set("bound",{status:"working",tabId:42}); assert.equal(await pending(42),"LIBRARY_DELIVERY_PENDING"); library.clear();
 
 // Scheduled readiness relies on live idle controls, even for interrupted turns.
 {
@@ -228,7 +228,7 @@ library.set("store",{status:"working",tabId:null}); assert.equal(await pending(4
  const user=makeElement({"data-message-author-role":"user","data-message-id":"u1"},"previous question");
  const last=makeElement(); last.getAttribute=k=>k==="data-message-author-role"?lastRole:null;
  const button=makeElement(); button.tagName="BUTTON";
- const main={querySelectorAll:()=>lastRole==="user"?[user]:[user,last]};
+ const main={querySelectorAll:selector=>selector.startsWith('[data-message-author-role="user"]')?(lastRole==="user"?[user]:[user,last]):[]};
  form.querySelectorAll=selector=>selector.includes("submit")?(sendReady?[button]:[]):selector.includes("voice-mode")?(voiceReady?[button]:[]):selector.includes("aria-busy")&&busy?[button]:[];
  let historyVisible=true;
  const doc={readyState:"complete",querySelector:()=>main,querySelectorAll:selector=>{
@@ -250,7 +250,7 @@ library.set("store",{status:"working",tabId:null}); assert.equal(await pending(4
  dialog=true;await checkState("CHAT_DIALOG_OPEN");dialog=false;
  busy=true;await checkState("CHAT_COMPOSER_BUSY");busy=false;
  sendReady=false;await checkState("CHAT_IDLE_UNCONFIRMED");
- lastRole="assistant";lastText="finished";await checkState("CHAT_DRAFT_SEND_DISABLED");
+ lastRole="assistant";lastText="finished";voiceReady=true;await checkState("CHAT_DRAFT_SEND_DISABLED");
  draft="";await checkState(null);
  historyVisible=false; voiceReady=true;
  await checkState(null); // existing conversation with virtualized history

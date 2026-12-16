@@ -40,7 +40,7 @@ assert.doesNotMatch(JSON.stringify(projectCommentRecord({ videoId: "abcdefghijk"
 
 // Exercise login and local dispatch against observed page states, not source patterns.
 const source = await readFile(new URL("../background.js", import.meta.url), "utf8");
-const functions = source.slice(source.indexOf("async function requireLocalYoutubeLogin()"));
+const functions = source.slice(source.indexOf("async function requireLocalYoutubeLogin()"),source.indexOf("// Stable conversation identity for independent persistent timers.")) + source.slice(source.indexOf("async function dispatchLocalYoutube("),source.indexOf("// Run on every worker activation"));
 let signedIn = true, creates = 0, enabled = true;
 const context = vm.createContext({ crypto: { randomUUID: () => "id" }, LOCAL_YOUTUBE_TOOLS: ["youtube_search"], validateLocalArguments,
   getOrCreateYouTubeTab: async () => { creates++; return { tab: { id: 42 } }; },

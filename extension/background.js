@@ -6247,7 +6247,7 @@ async function handleMcpRequestInner(request, coreInternal=false) {
       catch (error) { recordSystemDiagnostic({ source: "tool", tool: name, stage: "validation", code: error.code, message: error.message }); return toolError(request.id, error); }
       const response = await executeToolCall(request.id, name, input, () =>
         name === "system_get_diagnostics" ? systemDiagnostics.get(input) :
-        name === "system_get_chat_context" && input.chatTabId !== undefined ? chatContext.direct(input.chatTabId) :
+        name === "system_get_chat_context" && input.chatTabId !== undefined ? chatContext.direct(input.chatTabId, input.resumeGroup === true) :
         name === "system_get_chat_context" && cloudConnection.clientFamilyForRequest(request.id) === "google" ? chatContext.autoBind("google", input.resumeGroup === true) :
         chatContext.call(name === "system_chat_context_cancel" ? {...input, cancel: true} : input));
       if (name === "system_get_chat_context" && response.result?.structuredContent?.taskId) {

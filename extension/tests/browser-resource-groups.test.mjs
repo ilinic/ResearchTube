@@ -36,7 +36,7 @@ assert.equal(batch.saved.length,batchBefore);assert.equal(batch.scheduled.length
 const typed=fixture({nonImages:true});await typed.agent.start(10);
 const typedNodes=(await typed.run('site_read',{})).nodes;
 const typedImage=typedNodes.find(n=>n.role==='image').resources[0].resourceId;
-const otherIds=typedNodes.flatMap(n=>n.resources).filter(r=>r.kind!=='image').map(r=>r.resourceId);
+const otherIds=typedNodes.flatMap(n=>n.resources??[]).filter(r=>r.kind!=='image').map(r=>r.resourceId);
 assert.equal(otherIds.length,3);
 const beforeTypeCheck=typed.events.length;
 for(const [name,id] of [['site_get_images',typedImage],['site_get_files',otherIds[0]]])await assert.rejects(typed.run(name,{tabId:81,resourceId:id}),{code:'TAB_CLOSED'});
@@ -67,7 +67,7 @@ assert.equal((await typed.run('site_files_cancel',{taskId:cancelledOther.taskId}
 await typed.scheduled.shift()();assert.equal((await typed.run('site_files_status',{taskId:cancelledOther.taskId})).status,'cancelled');
 // A download link that actually returns an image must not broaden site_get_files.
 const swapped=fixture({nonImages:true});await swapped.agent.start(10);
-const swappedDoc=(await swapped.run('site_read',{})).nodes.flatMap(n=>n.resources).find(r=>r.kind==='document');
+const swappedDoc=(await swapped.run('site_read',{})).nodes.flatMap(n=>n.resources??[]).find(r=>r.kind==='document');
 const originalCommand=swapped.host.command;
 swapped.host.command=async(id,method,params,...rest)=>method==='Network.loadNetworkResource'?{resource:{success:true,stream:'changed',headers:{'Content-Type':'image/png'}}}:method==='IO.read'?{data:Buffer.from([137,80,78,71,13,10,26,10]).toString('base64'),base64Encoded:true,eof:true}:originalCommand(id,method,params,...rest);
 const changedTask=await swapped.run('site_get_files',{resourceId:swappedDoc.resourceId});

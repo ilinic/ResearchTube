@@ -6,7 +6,17 @@ export function pageFixture() {
   const root = {
     controls: [], images: [],
     cards: [],
-    querySelectorAll(selector) { return selector === 'img' ? this.images : selector === 'button, [role="button"]' ? this.controls : this.cards; },
+    querySelectorAll(selector) {
+      if (selector === 'img') return this.images;
+      if (selector === 'button, [role="button"]') return this.controls;
+      if (selector === 'button[type="submit"]') {
+        const button=this.querySelector?.(selector);
+        return button ? [button] : this.controls.filter(node=>node.getAttribute('type')==='submit');
+      }
+      if (selector.startsWith('button[data-testid="send-button"]')) return this.controls.filter(node=>/^(?:Send|Send message|Send prompt|Отправить|Отправить сообщение)$/.test(node.getAttribute('aria-label')));
+      if (selector.includes('data-composer-attachments') || selector.includes('data-file-id')) return this.cards;
+      return [];
+    },
     contains(target) { return target === composer || target?.root === this; }
   };
   const composer = { rich: true, tagName: 'DIV', innerText: '', getAttribute: (name) => name === 'contenteditable' ? 'true' : '', matches: () => composer.rich, getBoundingClientRect: () => ({left:0,top:100,width:300,height:40}), closest: () => root, contains: () => false };

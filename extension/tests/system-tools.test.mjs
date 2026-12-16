@@ -29,7 +29,8 @@ assert.equal(ready.status,"completed");assert.equal(ready.chatTabId,41);
 assert.deepEqual(ready.group.tabs.map(tab=>tab.tabId),[41,42]);
 assert.ok(!f.events.some(event=>["attach","duplicate","prompt","createChat"].includes(event[0])));
 await f.agent.execute("site_session_stop",{chatTabId:41});
-assert.equal((await f.context.direct(41)).group.state,"running","explicit resume only");
+assert.equal((await f.context.direct(41)).group.state,"stopped","direct inspection cannot resume a stopped group");
+assert.equal((await f.context.direct(41,true)).group.state,"running","explicit resume only");
 for(const kind of ["duplicate","closed","not-chat"]){
  const test=setup();
  if(kind==="duplicate")test.tabs.set(44,{id:44,groupId:80,url:"https://chatgpt.com/c/manual"});

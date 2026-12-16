@@ -5305,14 +5305,15 @@ function createChatContext(host) {
     })();
     return task2.binding;
   }
-  async function direct(chatTabId2) {
+  async function direct(chatTabId2, resumeGroup = false) {
     if (!Number.isSafeInteger(chatTabId2) || chatTabId2 < 0) throw browserError("INVALID_ARGUMENT", "Use the current-chat widget to identify the live ChatGPT tab.");
     const tab = await host.getTab(chatTabId2);
-    const target = { tabId: chatTabId2, chatPath: host.conversationPath(tab.url) };
+    const grouped = Number.isSafeInteger(tab.groupId) && tab.groupId >= 0;
+    const target = { tabId: chatTabId2, chatPath: host.conversationPath(tab.url), groupId: grouped ? tab.groupId : null };
     if (!target.chatPath) throw browserError("BROWSER_CONTEXT_REQUIRED", "The specified tab is not a saved ChatGPT conversation.");
     await verify(target);
-    const context2 = await host.connect(chatTabId2, () => {
-    });
+    const context2 = resumeGroup ? await host.connect(chatTabId2, () => {
+    }) : grouped ? await host.inspect(chatTabId2) : { chatTabId: chatTabId2, group: null };
     await verify(target);
     return {
       taskId: host.id(),
@@ -5321,7 +5322,7 @@ function createChatContext(host) {
       progressPercent: 100,
       pollIntervalMs: 1e3,
       chatTabId: chatTabId2,
-      group: context2.group,
+      group: grouped ? context2.group : null,
       error: null
     };
   }
@@ -12622,7 +12623,7 @@ async function handleMcpRequestInner(request, coreInternal = false) {
         recordSystemDiagnostic({ source: "tool", tool: name2, stage: "validation", code: error5.code, message: error5.message });
         return toolError(request.id, error5);
       }
-      const response = await executeToolCall(request.id, name2, input, () => name2 === "system_get_diagnostics" ? systemDiagnostics.get(input) : name2 === "system_get_chat_context" && input.chatTabId !== void 0 ? chatContext.direct(input.chatTabId) : name2 === "system_get_chat_context" && cloudConnection.clientFamilyForRequest(request.id) === "google" ? chatContext.autoBind("google", input.resumeGroup === true) : chatContext.call(name2 === "system_chat_context_cancel" ? { ...input, cancel: true } : input));
+      const response = await executeToolCall(request.id, name2, input, () => name2 === "system_get_diagnostics" ? systemDiagnostics.get(input) : name2 === "system_get_chat_context" && input.chatTabId !== void 0 ? chatContext.direct(input.chatTabId, input.resumeGroup === true) : name2 === "system_get_chat_context" && cloudConnection.clientFamilyForRequest(request.id) === "google" ? chatContext.autoBind("google", input.resumeGroup === true) : chatContext.call(name2 === "system_chat_context_cancel" ? { ...input, cancel: true } : input));
       if (name2 === "system_get_chat_context" && response.result?.structuredContent?.taskId) {
         const metadata = chatContext.metadata(response.result.structuredContent.taskId);
         if (metadata) response.result._meta = { "researchtube/chatContext": response.result.structuredContent, "researchtube/chatTarget": metadata };

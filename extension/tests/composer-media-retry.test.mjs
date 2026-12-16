@@ -56,6 +56,7 @@ function worker({ acceptedAt = 0, enabledAt = 0, acknowledgedAfter = 0, busyUnti
   });
   vm.runInContext(bundle, context);
   context.configuredComposerMediaRetry = async () => policy;
+  context.configuredToolLimits = async () => ({composerMaxFiles:20});
   context.sleep = async ms => { sleeps.push(ms); now += ms; onSleep(); };
   context.cdpAttach = async id => { assert.equal(id, 42); };
   context.cdpDetach = async id => { assert.equal(id, 42); };

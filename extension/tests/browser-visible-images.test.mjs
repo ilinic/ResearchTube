@@ -71,13 +71,13 @@ const read = async args => { const result = await page.observe(args); assertSche
 const first = await read();
 assert.equal(first.nodes.length, 6); // frame root, ignored photo, semantic button, three DOM-only images
 assert.equal(first.nodes.filter(node => node.role === "button").length, 1);
-assert.equal(first.nodes.reduce((n, node) => n + node.resources.length, 0), 6);
+assert.equal(first.nodes.reduce((n, node) => n + (node.resources??[]).length, 0), 6);
 assert.doesNotMatch(JSON.stringify(first), /private\.test|PRIVATE|background \(one\)/);
-const photoNode = first.nodes.find(node => node.resources.some(resource => page.getResource(resource.resourceId).url === photo.src));
+const photoNode = first.nodes.find(node => (node.resources??[]).some(resource => page.getResource(resource.resourceId).url === photo.src));
 assert.equal(photoNode.role, "image");
 assert.equal(photoNode.name, ""); // No fabricated alt description
 await page.requireNode(photoNode.nodeId); // ignored partial AX is valid only for a verified visible image
-const backgroundNode = first.nodes.find(node => node.resources.length === 2);
+const backgroundNode = first.nodes.find(node => (node.resources??[]).length === 2);
 assert.equal(backgroundNode.parentId, first.roots[0]);
 await page.requireNode(backgroundNode.nodeId); // no AX backing at all
 const buttonNode = first.nodes.find(node => node.role === "button");
@@ -99,7 +99,7 @@ button.css.backgroundImage = "none";
 const removed = await read();
 assert.ok(removed.changes.removedNodeIds.includes(backgroundNode.nodeId));
 assert.ok(removed.changes.removedNodeIds.includes(photoNode.nodeId));
-assert.equal(removed.nodes.find(node => node.nodeId === buttonNode.nodeId).resources.length, 0);
+assert.equal((removed.nodes.find(node => node.nodeId === buttonNode.nodeId).resources??[]).length, 0);
 assert.throws(() => page.getResource(buttonNode.resources[0].resourceId), { code: "BROWSER_RESOURCE_NOT_FOUND" });
 const bounded = await read({ maxNodes: 1 });
 assert.equal(bounded.nodes.length, 1); assert.equal(bounded.nextOffset, 1);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 
 const [background, manifest] = await Promise.all([
@@ -57,7 +58,10 @@ assert.match(background, /for \(let attempt = 1; attempt <= CDP_COMPOSER_PROMPT_
 assert.match(background, /current\.trim\(\) ===/, "the shortcut must verify the complete prompt before sending");
 assert.match(background, /expectedText: text, composerText: actualText/, "a failed Composer verification must log both the exact requested prompt and observed draft");
 assert.match(background, /firstDifferenceIndex/, "Composer mismatch diagnostics must report the first differing character position");
-assert.match(background, /function normalizeComposerTextForComparison\(value\)[\s\S]*?normalize\("NFC"\)\.replace\(\/\\s\+\/gu, " "\)\.trim\(\)/, "Composer comparison must normalize Unicode form and whitespace before deciding whether the prompt matches");
+const normalizeSource=background.match(/function normalizeComposerTextForComparison\(value\) \{[^}]+\}/)[0];
+const normalize=vm.runInNewContext("("+normalizeSource+")");
+assert.equal(normalize("e\u0301\u200b  \t X\ufeff"),"é X");
+assert.notEqual(normalize("e X"),normalize("é X"));
 assert.match(background, /normalizedComposerText === normalizedExpectedText/, "prompt submission must be based on the normalized full-text comparison");
 assert.match(background, /consoleAction\("\[ResearchTube CDP\] Composer text mismatch; retrying replacement"/, "each retry mismatch must be visible in the browser console");
 assert.match(background, /consoleAction\("\[ResearchTube CDP\] Composer prompt verification failed after all attempts", lastDiagnostic\)/, "a terminal Composer verification failure must print its text diagnostics to the console without creating an Errors entry");
@@ -67,8 +71,8 @@ assert.match(background, /composer\.selectionStart === 0 && composer\.selectionE
 assert.match(background, /normalize\(selection\.toString\(\)\) === normalize\(composer\.innerText/, "contenteditable cleanup must verify its full text selection");
 assert.match(background, /cdpSendComposerText\(chatTab\.id, prompt,/, "the shortcut must send the prepared prompt automatically");
 assert.match(background, /CDP_SUBMIT_COMPOSER_FORM_EXPRESSION/, "the shortcut must submit the Composer form, not a detached page button");
-assert.match(background, /form\.requestSubmit\(submitButton\)/, "the shortcut must invoke the Composer's form submission path");
-assert.match(background, /composerRoot\?\.querySelector\('button\[type="submit"\]'\)/, "Composer submission must use its unique submit button");
+assert.match(background, /form\.requestSubmit\(button\)/, "the shortcut must invoke the Composer's form submission path");
+assert.match(background, /CDP_SUBMIT_COMPOSER_FORM_EXPRESSION = chatComposerPageExpression\(function\(\)\{[\s\S]*?resolveChatSendButton\(\)/, "Composer submission uses the unique live Send resolver");
 assert.doesNotMatch(background, /dataset\.testid === 'send-button'|\^\(send\|send prompt\)/, "Composer submission must not depend on legacy button labels or test IDs");
 assert.match(background, /cdpClearSentComposerDraft/, "a submitted Describe prompt must not remain as a stale Composer draft");
 assert.match(background, /current\.trim\(\) === \$\{JSON\.stringify\(expectedText\)\}/, "draft cleanup must affect only the exact automation prompt");

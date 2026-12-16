@@ -12,7 +12,7 @@ function worker(storage={}) {
  class Clock extends Date {static now(){return now;}}
  const event={addListener(){}};
  const tabs=new Map([[42,{id:42,url:'https://chatgpt.com/c/origin'}],[81,{id:81,url:'https://chatgpt.com/c/other',active:true}]]);
- const context=vm.createContext({URL,Intl,TextEncoder,TextDecoder,AbortController,crypto:webcrypto,Date:Clock,
+ const context=vm.createContext({URL,Intl,TextEncoder,TextDecoder,AbortController,crypto:webcrypto,Date:Clock,performance:{now:()=>now},
   setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id),console:{info(){}},
   chrome:{runtime:{ getManifest: () => ({ version: "9.8.7" }),id:'extension',getURL:p=>p,onInstalled:event,onStartup:event,onMessage:event},
     tabs:{query:async query=>{assert.deepEqual(JSON.parse(JSON.stringify(query)),{});return [...tabs.values()];},get:async id=>{if(!tabs.has(id))throw new Error('closed');return tabs.get(id);}},
@@ -86,12 +86,14 @@ assert.equal((await w.call('site_session_status',{chatTabId:22,tabId:81})).resul
 assert.equal(browserCalls.length,1);
 
 // The complete renamed public catalog dispatches through the shipped worker.
-assert.equal(BROWSER_TOOL_NAMES.length,15);
+assert.equal(BROWSER_TOOL_NAMES.length,16);
 assert.ok(definitions.every(tool=>!tool.name.startsWith('browser_')));
 for(const name of BROWSER_TOOL_NAMES) {
  const properties=definitions.find(tool=>tool.name===name).inputSchema.properties;
  const args={chatTabId:22};
  if(properties.tabId) args.tabId=21;
+ if(properties.tabIds) args.tabIds=[21];
+ if(properties.steps) args.steps=[{action:'scroll',direction:'down'}];
  if(properties.text) args.text='Hello';
  if(properties.nodeId) args.nodeId='n_21_1_1';
  if(properties.taskId) args.taskId='tsk_abcdefghij';

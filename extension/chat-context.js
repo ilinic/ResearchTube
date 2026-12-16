@@ -95,16 +95,17 @@ export function createChatContext(host) {
     })();
     return task.binding;
   }
-  async function direct(chatTabId) {
+  async function direct(chatTabId, resumeGroup = false) {
     if (!Number.isSafeInteger(chatTabId) || chatTabId < 0) throw browserError("INVALID_ARGUMENT", "Use the current-chat widget to identify the live ChatGPT tab.");
     const tab = await host.getTab(chatTabId);
-    const target = { tabId: chatTabId, chatPath: host.conversationPath(tab.url) };
+    const grouped=Number.isSafeInteger(tab.groupId) && tab.groupId>=0;
+    const target = { tabId: chatTabId, chatPath: host.conversationPath(tab.url),groupId:grouped?tab.groupId:null };
     if (!target.chatPath) throw browserError("BROWSER_CONTEXT_REQUIRED", "The specified tab is not a saved ChatGPT conversation.");
     await verify(target);
-    const context = await host.connect(chatTabId, () => {});
+    const context = resumeGroup ? await host.connect(chatTabId, () => {}) : grouped ? await host.inspect(chatTabId) : {chatTabId,group:null};
     await verify(target);
     return { taskId: host.id(), status: "completed", phase: "connected", progressPercent: 100, pollIntervalMs: 1000, chatTabId,
-      group: context.group, error: null };
+      group: grouped ? context.group : null, error: null };
   }
   async function autoBind(platform, resumeGroup = false) {
     if (platform !== "google") throw browserError("BROWSER_CONTEXT_REQUIRED", "Identify this chat using system_get_chat_context.");
