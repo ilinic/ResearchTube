@@ -311,7 +311,7 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
 // Persistent unlimited recurring notifications, distinct from one-shot tasks.
 {
   let now=1795764000000,stored=[],sent=[],busy=false,ack=true,markers=[],pending=false,serial=0;
-  let target={tabId:42,conversationId:"chat-a",chatPath:"/c/chat-a"};
+  let target={tabId:42,chatAddress:"https://chatgpt.com/c/chat-a",chatPath:"/c/chat-a"};
   const repeatHost={
     now:()=>now,id:()=>`tsk_${String(++serial).padStart(10,'0')}`,historyLimit:()=>2,
     load:async()=>structuredClone(stored),save:async value=>{stored=structuredClone(value);},
@@ -322,13 +322,13 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
     status:async()=>{throw Error("recurring timers must not poll the Agent");}
   };
   let repeat=createTaskCompletionDelivery(repeatHost);
-  const first=await repeat.startRepeating({tabId:42,conversationId:"chat-a",intervalMs:180000,timeZone:"Pacific/Auckland"});
+  const first=await repeat.startRepeating({chatAddress:"https://chatgpt.com/c/chat-a",intervalMs:180000,timeZone:"Pacific/Auckland"});
   assert.equal(first.remainingSeconds,180);
   assert.equal(first.repeat,true);
-  assert.equal((await repeat.startRepeating({tabId:42,conversationId:"chat-a",intervalMs:180000,timeZone:"Pacific/Auckland"})).taskId,first.taskId);
+  assert.equal((await repeat.startRepeating({chatAddress:"https://chatgpt.com/c/chat-a",intervalMs:180000,timeZone:"Pacific/Auckland"})).taskId,first.taskId);
   now+=180000;busy=true;await repeat.tick();assert.equal(sent.length,0);
   now+=300000;busy=false;pending=true;await repeat.tick();assert.equal(sent.length,0);
-  pending=false;now+=3000;target={tabId:43,conversationId:"chat-a",chatPath:"/c/chat-a"};await repeat.tick();
+  pending=false;now+=3000;target={tabId:43,chatAddress:"https://chatgpt.com/c/chat-a",chatPath:"/c/chat-a"};await repeat.tick();
   assert.equal(sent[0].id,43);assert.equal(sent.length,1);assert.match(sent[0].text,/chatTabId: 43/);
   assert.equal((await repeat.repeatingStatus(first.taskId)).fireCount,1);
   assert.equal((await repeat.repeatingStatus(first.taskId)).remainingSeconds,180);

@@ -98,7 +98,7 @@ Browse [MCP Tools](MCP_TOOLS.md) for plain-language descriptions of every tool, 
 | Capture or record | Screen/region capture, `camera_*`, and Windows clipboard tools. Request these explicitly. |
 | Read text aloud | `system_speech_*`: Google Translate by default or Windows voices; speakers, saved file, or both. |
 | Manage/share files | `workspace_*`, `media_view`, `library_store_*`, `online_share_*`. `workspace_open_folder` opens an existing logical folder in Windows Explorer through the Local Agent, without any link or download. Sending/sharing is deliberate, not automatic for every saved file. |
-| Timers | `timer_start/status/cancel` for real durations or deadlines. |
+| Timers | `timer` with `op=start/status/cancel` for recurring chat wake-ups; deletes itself when the chat is no longer open. |
 | Study a website | **Study this site** in the popup; `site_*` tools operate the sites and ChatGPT participants in its tab group. |
 | Custom Tools | Trusted Python packages; bundled **Count Words Example** and **Wait Asynchronous Task Example** demonstrate sync/task execution. |
 

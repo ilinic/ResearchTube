@@ -25,13 +25,13 @@ export const TIMER_TOOL_NAMES = Object.freeze(["timer_start", "timer_status", "t
 export function timerDefinitions(readAnnotations, writeAnnotations) {
   return [
     { name: "timer_start", title: "Start a persistent repeating chat timer",
-      description: "Start a persistent repeating timer for the verified current ChatGPT tab. Unlimited wake-ups until timer_cancel; wait for idle and confirmed Send before the next interval. Survives browser/Agent restart and tabId changes. Call once, finish the response; never recreate it or poll waiting for completion. Use duration >= 1 second. No one-shot mode.",
+      description: "Start a persistent repeating timer for the verified current ChatGPT tab. Wake until cancelled or the saved chat is no longer open; wait for idle and confirmed Send. Uses the canonical chat address, not a stored tab ID. Call once, finish the response; never recreate it or poll waiting for completion. Use duration >= 1 second. No one-shot mode.",
       annotations: { ...writeAnnotations, openWorldHint: true },
       inputSchema: object({ duration: { ...number, description: "Recurring interval, at least one second after unit conversion." }, unit: { enum: ["seconds", "minutes", "hours"], default: "seconds" }, timeZone: { ...text, description: "Optional IANA zone for displaying timestamps." } }, ["duration"]),
       outputSchema: timerTaskSchema,
       _meta: { "openai/toolInvocation/invoking": "Starting persistent timer…", "openai/toolInvocation/invoked": "Persistent timer started." } },
     { name: "timer_status", title: "Check timer progress",
-      description: "Read the existing persistent timer by taskId: next deadline, fireCount, deliveryPending and deliveryUncertain. It stays active until cancelled. A busy chat postpones the wake-up; no need to poll in the same assistant turn or start another timer.",
+      description: "Read the existing persistent timer by taskId: next deadline, fireCount, deliveryPending and deliveryUncertain. It stays active until cancelled or its chat is no longer open. A busy chat postpones the wake-up; no need to poll in the same assistant turn or start another timer.",
       annotations: readAnnotations, inputSchema: object({ taskId }), outputSchema: timerTaskSchema },
     { name: "timer_cancel", title: "Cancel a timer",
       description: "Stop an existing persistent timer by taskId. No future wake-ups are sent after cancellation. Already delivered messages remain. cancelled is false if already terminal.",

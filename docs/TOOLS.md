@@ -47,15 +47,15 @@ Public source/selection arguments use `workspacePath`. Destination files use `ou
 
 ## Timers
 
-LLMs have no precise internal running clock. These tools provide real elapsed-time checks for pauses, test preparation and calendar deadlines. See [timer behavior](features/TIMERS.md).
+ResearchTube supplies persistent recurring wake-ups for an existing ChatGPT conversation. See [timer behavior](features/TIMERS.md).
 
 | Tool | Purpose |
 | --- | --- |
-| `timer_start` | Start an independent duration or absolute-deadline task using system or internet time; returns immediately. |
-| `timer_status` | Read real remaining time, UTC/local timestamps, progress, synchronization details and warnings. |
-| `timer_cancel` | Stop active countdown and retain its terminal status. |
+| `timer` (`op=start`) | Start recurring chat wake-ups for an interval; returns immediately. |
+| `timer` (`op=status`) | Read remaining time, timestamps, fire count and delivery state. |
+| `timer` (`op=cancel`) | Stop future wake-ups. |
 
-Timers live only in Agent memory. Optional `tabId` enables an idle-only completion message from the Extension. Old terminal records may be evicted under `limits.completedTaskHistoryLimit`.
+Timers live in Extension local storage, keyed by the canonical ChatGPT conversation address. Start uses the verified live tab to obtain that address, but does not persist its numeric tab ID. A successful browser-wide scan proving the conversation is no longer open deletes its timer, including migrated old records.
 
 ## Common behavior
 
