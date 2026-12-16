@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createTaskCompletionDelivery, normalizeTaskTabId, installComposerWatchdog, repeatPrompt } from "../task-chat.js";
+import { createTaskCompletionDelivery, normalizeTaskTabId, installComposerWatchdog } from "../task-chat.js";
 
 const source = await readFile(new URL("../background.js", import.meta.url), "utf8");
 const bundle = await readFile(new URL("../dist/background.js", import.meta.url), "utf8");
@@ -11,7 +11,6 @@ const extract = (text, name) => {
   assert.ok(match, name);
   return text.slice(match.index, text.indexOf("\n}\n", match.index) + 3);
 };
-assert.match(repeatPrompt("ResearchTube timer tsk_-SLACt_asg tick 66",458457262),/^ResearchTube timer tsk_-SLACt_asg tick 66; .*saved authorized.*verified chatTabId: 458457262; /);
 assert.equal(normalizeTaskTabId(undefined), null);
 assert.equal(normalizeTaskTabId(42), 42);
 for (const value of [-1, 1.2, "42", true, Infinity]) assert.throws(() => normalizeTaskTabId(value), { code: "INVALID_ARGUMENT" });
@@ -329,7 +328,7 @@ allowCloud=false;await cloudDelivery.observe({taskId:"cloud-test",status:"comple
   now+=180000;busy=true;await repeat.tick();assert.equal(sent.length,0);
   now+=300000;busy=false;pending=true;await repeat.tick();assert.equal(sent.length,0);
   pending=false;now+=3000;target={tabId:43,chatAddress:"https://chatgpt.com/c/chat-a",chatPath:"/c/chat-a"};await repeat.tick();
-  assert.equal(sent[0].id,43);assert.equal(sent.length,1);assert.match(sent[0].text,/chatTabId: 43/);
+  assert.equal(sent[0].id,43);assert.equal(sent.length,1);assert.equal(sent[0].text,"ResearchTube timer "+first.taskId+" tick 1");
   assert.equal((await repeat.repeatingStatus(first.taskId)).fireCount,1);
   assert.equal((await repeat.repeatingStatus(first.taskId)).remainingSeconds,180);
   repeat=createTaskCompletionDelivery(repeatHost);

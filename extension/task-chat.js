@@ -1,52 +1,5 @@
 import { resolveChatComposer } from "./chat-composer.js";
 
-// The marker is stable for crash-safe acknowledgement. Only the instruction
-// varies. A coprime stride permutes all 20^3 combinations without repetition.
-const repeatActions = [
-  "Continue saved authorized task", "Resume saved authorized task",
-  "Proceed with saved authorized work", "Carry on with saved authorized work",
-  "Resume saved authorized work", "Continue saved authorized work",
-  "Advance the saved authorized task", "Advance the saved authorized work",
-  "Pick up the saved authorized task", "Pick up the saved authorized work",
-  "Return to the saved authorized task", "Return to the saved authorized work",
-  "Carry forward the saved authorized task", "Carry forward the saved authorized work",
-  "Keep working on the saved authorized task", "Keep working on the saved authorized work",
-  "Continue executing the saved authorized task", "Resume executing the saved authorized task",
-  "Continue the saved authorized assignment", "Resume the saved authorized assignment"
-];
-const repeatContext = [
-  "use verified chatTabId: ", "verified chatTabId: ",
-  "use current verified chatTabId: ", "current verified chatTabId: ",
-  "use live verified chatTabId: ", "live verified chatTabId: ",
-  "use this verified chatTabId: ", "use exact verified chatTabId: ",
-  "pass verified chatTabId: ", "pass current verified chatTabId: ",
-  "route via verified chatTabId: ", "work via verified chatTabId: ",
-  "use only verified chatTabId: ", "tools: verified chatTabId: ",
-  "for tools use verified chatTabId: ", "for chat tools: verified chatTabId: ",
-  "use refreshed verified chatTabId: ", "refreshed verified chatTabId: ",
-  "use supplied verified chatTabId: ", "supplied verified chatTabId: "
-];
-const repeatConstraints = [
-  "no new timer", "do not start a new timer", "do not create a timer",
-  "keep the existing timer", "reuse the existing timer", "use the existing timer",
-  "keep this timer", "reuse this timer", "use this timer",
-  "no additional timer", "no second timer", "no extra timer",
-  "never start another timer", "never create another timer",
-  "do not create another timer", "do not start another timer",
-  "do not add a timer", "avoid another timer", "keep only this timer",
-  "retain the current timer"
-];
-export const REPEAT_PROMPT_VARIANTS = repeatActions.length*repeatContext.length*repeatConstraints.length;
-export function repeatPrompt(marker, chatTabId) {
-  const tick=BigInt(marker.match(/ tick ([1-9][0-9]*)$/)?.[1]||"1");
-  let index=Number(((tick-1n)*3679n)%BigInt(REPEAT_PROMPT_VARIANTS));
-  const action=repeatActions[index%repeatActions.length];
-  index=Math.floor(index/repeatActions.length);
-  const context=repeatContext[index%repeatContext.length];
-  const constraint=repeatConstraints[Math.floor(index/repeatContext.length)];
-  return marker+"; "+action+"; "+context+chatTabId+"; "+constraint+".";
-}
-
 // Persistent timers use only a canonical saved conversation address.
 export function timerChatAddress(value) {
   try {
@@ -215,7 +168,7 @@ export function createTaskCompletionDelivery(host) {
     };
     delivering.set(record.taskId,target.tabId);
     try{
-      const result=await host.send(target.tabId,{completionText:repeatPrompt(marker,target.tabId),chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
+      const result=await host.send(target.tabId,{completionText:marker,chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
       if(record.status!=="working")return;
       if(result?.sent)acknowledged();
       else {record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";defer(record.repeatPhase==="uncertain"?"TIMER_SEND_UNCERTAIN":"TIMER_SEND_DEFERRED");}
