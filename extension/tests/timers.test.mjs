@@ -182,3 +182,34 @@ console.log("Canonical timer address: query/hash ignored, old records migrated, 
  }
  console.log("Timer prompt: exact task and tick marker only: ok");
 }
+
+// Exact wait reason transitions and rate-limited heartbeat, without changing sends.
+{
+ let now=1795764000000,stored=[],logs=[],sent=0,pendingCalls=0;
+ let state={ready:false,reason:"CHAT_IDLE_UNCONFIRMED",draft:false,generating:false,timerMarkers:[]};
+ let pending=null,result={sent:false,reason:"composerUnavailable"};
+ const address="https://chatgpt.com/c/log-test",id="tsk_abcdefghij";
+ const host={now:()=>now,id:()=>id,historyLimit:()=>10,load:async()=>structuredClone(stored),save:async v=>{stored=structuredClone(v);},schedule(){},
+ resolveTarget:async()=>({tabId:42,chatAddress:address,chatPath:"/c/log-test"}),
+ inspect:async()=>state,pending:async()=>{pendingCalls++;return pending;},
+ send:async()=>{sent++;return result;},
+ decision:(record,code,detail)=>logs.push({code,...detail})};
+ const delivery=createTaskCompletionDelivery(host);
+ await delivery.startRepeating({chatAddress:address,intervalMs:1000,timeZone:"UTC"});
+ now+=1000;await delivery.tick();
+ assert.deepEqual(logs.at(-1),{code:"TIMER_CHAT_BUSY",tabId:42,stage:"CHAT_IDLE_UNCONFIRMED",status:"not_ready",durationMs:0});
+ assert.equal(pendingCalls,0);
+ now+=3000;await delivery.tick();assert.equal(logs.length,1);
+ now+=57000;await delivery.tick();assert.equal(logs.length,2);assert.equal(logs.at(-1).durationMs,60000);
+ state={...state,reason:"CHAT_DIALOG_OPEN"};now+=3000;await delivery.tick();assert.equal(logs.at(-1).stage,"CHAT_DIALOG_OPEN");
+ state={...state,ready:true,draft:true};now+=3000;await delivery.tick();assert.equal(logs.at(-1).stage,"CHAT_DRAFT_PRESENT");
+ state={...state,draft:false,generating:true};now+=3000;await delivery.tick();assert.equal(logs.at(-1).stage,"CHAT_GENERATING");assert.equal(pendingCalls,0);
+ state={...state,generating:false};pending="MCP_CALL_RUNNING";now+=3000;await delivery.tick();assert.equal(logs.at(-1).stage,"MCP_CALL_RUNNING");assert.equal(sent,0);
+ pending="BROWSER_TASK_RUNNING";now+=3000;await delivery.tick();assert.equal(logs.at(-1).stage,"BROWSER_TASK_RUNNING");
+ pending=null;now+=3000;await delivery.tick();assert.equal(sent,1);assert.equal(logs.at(-1).stage,"composerUnavailable");assert.equal(logs.at(-1).executionState,"not_inserted");
+ result={sent:false,reason:"sendUnconfirmed",committed:true};now+=3000;await delivery.tick();assert.equal(sent,2);assert.equal(logs.at(-1).code,"TIMER_SEND_UNCERTAIN");assert.equal(logs.at(-1).stage,"sendUnconfirmed");assert.equal(logs.at(-1).executionState,"committed");
+ now+=3000;await delivery.tick();assert.equal(sent,2);assert.equal(logs.at(-1).stage,"WAITING_FOR_HISTORY_ACK");
+ state={...state,timerMarkers:["timer "+id+" tick 1"]};now+=10000;await delivery.tick();assert.equal(logs.at(-1).stage,"HISTORY_ACK");assert.equal(sent,2);
+ assert.equal((await delivery.repeatingStatus(id)).fireCount,1);
+ console.log("Timer diagnostic reasons, transitions, heartbeat and send safety: ok");
+}

@@ -58,16 +58,22 @@ export function createTaskCompletionDelivery(host) {
   let records = [], loaded = false, loading = null, ticking = false, writing = Promise.resolve();
   const delivering=new Map();
   const repeatDecisions=new Map(), repeatRetryAt=new Map();
-  function repeatDecision(record,code){
-    if(code!=="TIMER_SENT"&&repeatDecisions.get(record.taskId)===code)return;
-    repeatDecisions.set(record.taskId,code);
-    try {host.decision?.(record,code);} catch {}
+  function repeatDecision(record,code,detail={}){
+    // Report transitions immediately and persistent waits once per minute.
+    // Only bounded technical codes/IDs leave this module; no chat text.
+    const now=host.now();
+    const key=JSON.stringify([code,detail.stage,detail.tabId,detail.status,detail.executionState]);
+    const previous=repeatDecisions.get(record.taskId);
+    if(code!=="TIMER_SENT"&&previous?.key===key&&now-previous.at<60000)return;
+    repeatDecisions.set(record.taskId,{key,at:now});
+    try {host.decision?.(record,code,{...detail,durationMs:Math.max(0,now-record.nextDueAt)});} catch {}
   }
   const terminal = task => ["completed", "failed", "cancelled"].includes(task.status);
   const save = () => {
     const done = records.filter(terminal);
     const remove = new Set(done.slice(0, Math.max(0, done.length - host.historyLimit())).map(task => task.taskId));
     records = records.filter(task => !remove.has(task.taskId));
+    for(const id of remove){repeatDecisions.delete(id);repeatRetryAt.delete(id);}
     const snapshot = JSON.parse(JSON.stringify(records));
     writing = writing.catch(() => {}).then(() => host.save(snapshot));
     return writing;
@@ -137,22 +143,27 @@ export function createTaskCompletionDelivery(host) {
     const target=scan===undefined?await host.resolveTarget(record):selectRepeatingTimerTarget(record,scan);
     if(target===null){await deleteMissingTimer(record);return;}
     if(record.status!=="working"||host.now()<record.nextDueAt||host.now()<(repeatRetryAt.get(record.taskId)||0))return;
-    const defer=(code,delay=3000)=>{repeatRetryAt.set(record.taskId,host.now()+delay);repeatDecision(record,code);};
+    const defer=(code,delay=3000,detail={})=>{repeatRetryAt.set(record.taskId,host.now()+delay);repeatDecision(record,code,{tabId:target?.tabId,...detail});};
     if(target?.state==="ambiguous")return defer("TIMER_TARGET_AMBIGUOUS",10000);
     if(!target||target.state==="pending")return defer("TIMER_TARGET_PENDING",10000);
     if(target.chatAddress!==record.chatAddress)return defer("TIMER_TARGET_CHANGED");
     const marker=repeatMarker(record);
     const live=await host.inspect(target.tabId);
     if(record.status!=="working")return;
-    const acknowledged=()=>{record.fireCount++;record.nextDueAt=host.now()+record.intervalMs;record.repeatPhase="waiting";repeatRetryAt.delete(record.taskId);repeatDecision(record,"TIMER_SENT");};
+    const acknowledged=stage=>{record.fireCount++;record.nextDueAt=host.now()+record.intervalMs;record.repeatPhase="waiting";repeatRetryAt.delete(record.taskId);repeatDecision(record,"TIMER_SENT",{stage,tabId:target.tabId});};
     // After a worker restart or an uncertain click, only positive evidence of
     // this exact user message can advance the sequence. Never blindly replay.
-    if(live?.timerMarkers?.includes(marker)){acknowledged();await save();return;}
+    if(live?.timerMarkers?.includes(marker)){acknowledged("HISTORY_ACK");await save();return;}
     if(record.repeatPhase==="sending"||record.repeatPhase==="uncertain"){
       if(record.repeatPhase!=="uncertain"){record.repeatPhase="uncertain";await save();}
-      return defer("TIMER_SEND_UNCERTAIN",10000);
+      return defer("TIMER_SEND_UNCERTAIN",10000,{stage:"WAITING_FOR_HISTORY_ACK",status:record.repeatPhase});
     }
-    if(!live?.ready||live.draft||live.generating||await host.pending?.(target.tabId))return defer("TIMER_CHAT_BUSY",3000);
+    // Preserve the original short-circuit ordering and retry behavior.
+    if(!live?.ready)return defer("TIMER_CHAT_BUSY",3000,{stage:live?.reason||"CHAT_STATE_UNAVAILABLE",status:live?.generating?"generating":live?.draft?"draft":"not_ready"});
+    if(live.draft)return defer("TIMER_CHAT_BUSY",3000,{stage:"CHAT_DRAFT_PRESENT"});
+    if(live.generating)return defer("TIMER_CHAT_BUSY",3000,{stage:"CHAT_GENERATING"});
+    const pending=await host.pending?.(target.tabId);
+    if(pending)return defer("TIMER_CHAT_BUSY",3000,{stage:typeof pending==="string"?pending:"CHAT_TASK_PENDING"});
     // Refresh authoritative mapping only at the send boundary. The host's
     // ordinary lookup can reuse a short-lived mapping while waiting.
     const verified=await host.resolveTarget(record,{force:true});
@@ -170,12 +181,12 @@ export function createTaskCompletionDelivery(host) {
     try{
       const result=await host.send(target.tabId,{completionText:marker,chatPath:target.chatPath,scheduled:true,planned:true,beforeSend:guard,beforeInsert:guard,beforeDispatch:guard});
       if(record.status!=="working")return;
-      if(result?.sent)acknowledged();
-      else {record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";defer(record.repeatPhase==="uncertain"?"TIMER_SEND_UNCERTAIN":"TIMER_SEND_DEFERRED");}
+      if(result?.sent)acknowledged("SEND_ACK");
+      else {record.repeatPhase=result?.committed||result?.inserted?"uncertain":"waiting";defer(record.repeatPhase==="uncertain"?"TIMER_SEND_UNCERTAIN":"TIMER_SEND_DEFERRED",3000,{stage:result?.reason||"SEND_NOT_CONFIRMED",status:record.repeatPhase,executionState:result?.committed?"committed":result?.inserted?"inserted":"not_inserted"});}
     }catch(error){
       // The send implementation may have failed after input mutation.
       record.repeatPhase="uncertain";
-      defer("TIMER_SEND_UNCERTAIN",10000);
+      defer("TIMER_SEND_UNCERTAIN",10000,{stage:error.code||"SEND_EXCEPTION",status:record.repeatPhase});
       host.log?.("Repeating timer send uncertain",{taskId:record.taskId,code:error.code||"CHAT_UNAVAILABLE"});
     }finally{delivering.delete(record.taskId);await save();}
   }
@@ -225,7 +236,7 @@ export function createTaskCompletionDelivery(host) {
       }
       for (const record of snapshot) {
         if(record.repeat){
-          try{if(scanError)throw scanError;await tickRepeat(record,scan);}catch(error){repeatRetryAt.set(record.taskId,host.now()+10000);repeatDecision(record,error.code||"TIMER_LOOKUP_FAILED");host.log?.("Repeating timer tick unavailable",{taskId:record.taskId,code:error.code||"CHAT_UNAVAILABLE"});}
+          try{if(scanError)throw scanError;await tickRepeat(record,scan);}catch(error){repeatRetryAt.set(record.taskId,host.now()+10000);repeatDecision(record,error.code||"TIMER_LOOKUP_FAILED",{stage:scanError?"TAB_SCAN_FAILED":"TICK_EXCEPTION",status:record.repeatPhase});host.log?.("Repeating timer tick unavailable",{taskId:record.taskId,code:error.code||"CHAT_UNAVAILABLE"});}
           continue;
         }
         if (terminal(record) || host.now() < (record.nextPollAt || 0)) continue;

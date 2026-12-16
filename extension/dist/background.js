@@ -1992,11 +1992,14 @@ function createTaskCompletionDelivery(host) {
   let records = [], loaded = false, loading = null, ticking = false, writing = Promise.resolve();
   const delivering = /* @__PURE__ */ new Map();
   const repeatDecisions = /* @__PURE__ */ new Map(), repeatRetryAt = /* @__PURE__ */ new Map();
-  function repeatDecision(record, code) {
-    if (code !== "TIMER_SENT" && repeatDecisions.get(record.taskId) === code) return;
-    repeatDecisions.set(record.taskId, code);
+  function repeatDecision(record, code, detail = {}) {
+    const now = host.now();
+    const key = JSON.stringify([code, detail.stage, detail.tabId, detail.status, detail.executionState]);
+    const previous = repeatDecisions.get(record.taskId);
+    if (code !== "TIMER_SENT" && previous?.key === key && now - previous.at < 6e4) return;
+    repeatDecisions.set(record.taskId, { key, at: now });
     try {
-      host.decision?.(record, code);
+      host.decision?.(record, code, { ...detail, durationMs: Math.max(0, now - record.nextDueAt) });
     } catch {
     }
   }
@@ -2005,6 +2008,10 @@ function createTaskCompletionDelivery(host) {
     const done = records.filter(terminal2);
     const remove = new Set(done.slice(0, Math.max(0, done.length - host.historyLimit())).map((task2) => task2.taskId));
     records = records.filter((task2) => !remove.has(task2.taskId));
+    for (const id2 of remove) {
+      repeatDecisions.delete(id2);
+      repeatRetryAt.delete(id2);
+    }
     const snapshot = JSON.parse(JSON.stringify(records));
     writing = writing.catch(() => {
     }).then(() => host.save(snapshot));
@@ -2091,9 +2098,9 @@ function createTaskCompletionDelivery(host) {
       return;
     }
     if (record.status !== "working" || host.now() < record.nextDueAt || host.now() < (repeatRetryAt.get(record.taskId) || 0)) return;
-    const defer = (code, delay2 = 3e3) => {
+    const defer = (code, delay2 = 3e3, detail = {}) => {
       repeatRetryAt.set(record.taskId, host.now() + delay2);
-      repeatDecision(record, code);
+      repeatDecision(record, code, { tabId: target?.tabId, ...detail });
     };
     if (target?.state === "ambiguous") return defer("TIMER_TARGET_AMBIGUOUS", 1e4);
     if (!target || target.state === "pending") return defer("TIMER_TARGET_PENDING", 1e4);
@@ -2101,15 +2108,15 @@ function createTaskCompletionDelivery(host) {
     const marker = repeatMarker(record);
     const live = await host.inspect(target.tabId);
     if (record.status !== "working") return;
-    const acknowledged = () => {
+    const acknowledged = (stage) => {
       record.fireCount++;
       record.nextDueAt = host.now() + record.intervalMs;
       record.repeatPhase = "waiting";
       repeatRetryAt.delete(record.taskId);
-      repeatDecision(record, "TIMER_SENT");
+      repeatDecision(record, "TIMER_SENT", { stage, tabId: target.tabId });
     };
     if (live?.timerMarkers?.includes(marker)) {
-      acknowledged();
+      acknowledged("HISTORY_ACK");
       await save();
       return;
     }
@@ -2118,9 +2125,13 @@ function createTaskCompletionDelivery(host) {
         record.repeatPhase = "uncertain";
         await save();
       }
-      return defer("TIMER_SEND_UNCERTAIN", 1e4);
+      return defer("TIMER_SEND_UNCERTAIN", 1e4, { stage: "WAITING_FOR_HISTORY_ACK", status: record.repeatPhase });
     }
-    if (!live?.ready || live.draft || live.generating || await host.pending?.(target.tabId)) return defer("TIMER_CHAT_BUSY", 3e3);
+    if (!live?.ready) return defer("TIMER_CHAT_BUSY", 3e3, { stage: live?.reason || "CHAT_STATE_UNAVAILABLE", status: live?.generating ? "generating" : live?.draft ? "draft" : "not_ready" });
+    if (live.draft) return defer("TIMER_CHAT_BUSY", 3e3, { stage: "CHAT_DRAFT_PRESENT" });
+    if (live.generating) return defer("TIMER_CHAT_BUSY", 3e3, { stage: "CHAT_GENERATING" });
+    const pending = await host.pending?.(target.tabId);
+    if (pending) return defer("TIMER_CHAT_BUSY", 3e3, { stage: typeof pending === "string" ? pending : "CHAT_TASK_PENDING" });
     const verified = await host.resolveTarget(record, { force: true });
     if (verified === null) {
       await deleteMissingTimer(record);
@@ -2140,14 +2151,14 @@ function createTaskCompletionDelivery(host) {
     try {
       const result = await host.send(target.tabId, { completionText: marker, chatPath: target.chatPath, scheduled: true, planned: true, beforeSend: guard, beforeInsert: guard, beforeDispatch: guard });
       if (record.status !== "working") return;
-      if (result?.sent) acknowledged();
+      if (result?.sent) acknowledged("SEND_ACK");
       else {
         record.repeatPhase = result?.committed || result?.inserted ? "uncertain" : "waiting";
-        defer(record.repeatPhase === "uncertain" ? "TIMER_SEND_UNCERTAIN" : "TIMER_SEND_DEFERRED");
+        defer(record.repeatPhase === "uncertain" ? "TIMER_SEND_UNCERTAIN" : "TIMER_SEND_DEFERRED", 3e3, { stage: result?.reason || "SEND_NOT_CONFIRMED", status: record.repeatPhase, executionState: result?.committed ? "committed" : result?.inserted ? "inserted" : "not_inserted" });
       }
     } catch (error5) {
       record.repeatPhase = "uncertain";
-      defer("TIMER_SEND_UNCERTAIN", 1e4);
+      defer("TIMER_SEND_UNCERTAIN", 1e4, { stage: error5.code || "SEND_EXCEPTION", status: record.repeatPhase });
       host.log?.("Repeating timer send uncertain", { taskId: record.taskId, code: error5.code || "CHAT_UNAVAILABLE" });
     } finally {
       delivering.delete(record.taskId);
@@ -2213,7 +2224,7 @@ function createTaskCompletionDelivery(host) {
             await tickRepeat(record, scan);
           } catch (error5) {
             repeatRetryAt.set(record.taskId, host.now() + 1e4);
-            repeatDecision(record, error5.code || "TIMER_LOOKUP_FAILED");
+            repeatDecision(record, error5.code || "TIMER_LOOKUP_FAILED", { stage: scanError ? "TAB_SCAN_FAILED" : "TICK_EXCEPTION", status: record.repeatPhase });
             host.log?.("Repeating timer tick unavailable", { taskId: record.taskId, code: error5.code || "CHAT_UNAVAILABLE" });
           }
           continue;
@@ -10001,7 +10012,7 @@ var taskCompletionDelivery = createTaskCompletionDelivery({
   pending: scheduledPending,
   resolveTarget: resolveTimerConversation,
   listTimerTabs,
-  decision: (record, code) => reliabilityTrace.add("TIMER_SCHEDULER_DECISION", { tool: "timer", code, taskId: record.taskId, conversationId: record.chatAddress?.split("/").at(-1), rowsAffected: record.fireCount, ...code === "TIMER_SEND_UNCERTAIN" ? { level: "WARN" } : {} }),
+  decision: (record, code, detail) => reliabilityTrace.add("TIMER_SCHEDULER_DECISION", { tool: "timer", code, taskId: record.taskId, conversationId: record.chatAddress?.split("/").at(-1), rowsAffected: record.fireCount, ...detail, ...code === "TIMER_SEND_UNCERTAIN" ? { level: "WARN" } : {} }),
   status: async (_kind, taskId6) => customToolStatus(taskId6)
 });
 function taskContextDefinitions(definitions) {

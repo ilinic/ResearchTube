@@ -3511,7 +3511,7 @@ const taskCompletionDelivery = createTaskCompletionDelivery({
   inspect:scheduledChatState,
   pending:scheduledPending,
   resolveTarget:resolveTimerConversation,listTimerTabs,
-  decision:(record,code)=>reliabilityTrace.add("TIMER_SCHEDULER_DECISION",{tool:"timer",code,taskId:record.taskId,conversationId:record.chatAddress?.split("/").at(-1),rowsAffected:record.fireCount,...(code==="TIMER_SEND_UNCERTAIN"?{level:"WARN"}:{})}),
+  decision:(record,code,detail)=>reliabilityTrace.add("TIMER_SCHEDULER_DECISION",{tool:"timer",code,taskId:record.taskId,conversationId:record.chatAddress?.split("/").at(-1),rowsAffected:record.fireCount,...detail,...(code==="TIMER_SEND_UNCERTAIN"?{level:"WARN"}:{})}),
   status: async (_kind, taskId) => customToolStatus(taskId)
 });
 function taskContextDefinitions(definitions) {
