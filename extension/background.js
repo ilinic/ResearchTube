@@ -1513,9 +1513,9 @@ function toolDefinitions() {
     {
       name: "youtube_get_transcript",
       title: "Get public YouTube transcript",
-      description: "Read timestamped text from a public caption track; trackIndex defaults to 0. Call youtube_get_video to choose another track/language.",
+      description: "Read timestamped public captions. Defaults to original audio language when identifiable, then English, then first track. Set languageCode or trackIndex explicitly to select a different track.",
       annotations: pageReadAnnotations,
-      inputSchema: { type: "object", additionalProperties: false, properties: { videoId: { type: "string", minLength: 6, description: "YouTube video ID whose public transcript is required." }, trackIndex: { type: "integer", minimum: 0, default: 0, description: "Caption track index returned by youtube_get_video. Defaults to 0, YouTube's primary track." }, limit: { type: "integer", minimum: 1, maximum: 5000, default: 800, description: "Maximum number of timestamped caption segments to return, in chronological order." } }, required: ["videoId"] },
+      inputSchema: { type: "object", additionalProperties: false, properties: { videoId: { type: "string", minLength: 6, description: "YouTube video ID whose public transcript is required." }, trackIndex: { type: "integer", minimum: 0, description: "Explicit caption track index from youtube_get_video; mutually exclusive with languageCode." }, languageCode: { type: "string", minLength: 2, maxLength: 35, pattern: "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$", description: "Explicit caption language such as en, ru or pt-BR; mutually exclusive with trackIndex." }, limit: { type: "integer", minimum: 1, maximum: 5000, default: 800, description: "Maximum number of timestamped caption segments to return, in chronological order." } }, required: ["videoId"] },
       outputSchema: { type: "object", additionalProperties: false, properties: { videoId: { type: "string" }, selectedTrack: captionTrackSchema, segments: { type: "array", items: { type: "object", additionalProperties: false, properties: { start: { type: "number" }, duration: { type: "number" }, text: { type: "string" } }, required: ["start", "duration", "text"] } }, returned: { type: "integer" }, requested: { type: "integer" } }, required: ["videoId", "selectedTrack", "segments", "returned", "requested"] }
     },
     {
@@ -6601,8 +6601,8 @@ async function handleMcpRequestInner(request, coreInternal=false) {
     const args = request.params.arguments ?? {};
     const videoId = requireVideoId(args);
     const limit = boundedInt(args.limit, 800, 1, 5000);
-    const trackIndex = boundedInt(args.trackIndex, 0, 0, 100);
-    return executeToolCall(request.id, "youtube_get_transcript", { videoId, limit, trackIndex }, () => youtubeGetTranscript(videoId, limit, trackIndex));
+    const selection = normalizeTranscriptSelection(args);
+    return executeToolCall(request.id, "youtube_get_transcript", { videoId, limit, ...selection }, () => youtubeGetTranscript(videoId, limit, selection));
   }
   if (request?.method === "tools/call" && request.params?.name === "youtube_get_comments") {
     const args = request.params.arguments ?? {};
@@ -7206,8 +7206,27 @@ function compareDownloadFormats(left, right) {
     || left.formatId.localeCompare(right.formatId, undefined, { numeric: true });
 }
 
-async function youtubeGetTranscript(videoId, limit, trackIndex) {
-  return runYouTubePageTool("transcript", videoId, { limit, trackIndex });
+function normalizeTranscriptSelection({ trackIndex, languageCode }) {
+  if (trackIndex !== undefined && languageCode !== undefined) {
+    throw localAgentError("INVALID_ARGUMENT", "Specify either trackIndex or languageCode, not both.");
+  }
+  if (trackIndex !== undefined) {
+    if (!Number.isSafeInteger(trackIndex) || trackIndex < 0) {
+      throw localAgentError("INVALID_ARGUMENT", "trackIndex must be a non-negative integer.");
+    }
+    return { trackIndex };
+  }
+  if (languageCode !== undefined) {
+    if (typeof languageCode !== "string" || languageCode.length > 35 || !/^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(languageCode)) {
+      throw localAgentError("INVALID_ARGUMENT", "languageCode must be a language tag such as en, ru or pt-BR.");
+    }
+    return { languageCode: languageCode.toLowerCase() };
+  }
+  return {};
+}
+
+async function youtubeGetTranscript(videoId, limit, selection) {
+  return runYouTubePageTool("transcript", videoId, { limit, ...selection });
 }
 
 async function youtubeGetComments(videoId, limit, sort) {

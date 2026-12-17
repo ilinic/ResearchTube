@@ -68,6 +68,9 @@ cannot answer current requests or retain the previous research transport.
 
 Transcripts retain the established anonymous transport: watch HTML, minimal
 ANDROID player request and timedtext, with credentials omitted throughout.
+Caption selection prefers identifiable original-language metadata, then English,
+then the first available track. An explicit languageCode or trackIndex overrides
+automatic selection; unavailable explicit requests fail.
 All other research also omits credentials; no session authorization decoration
 is used.
 

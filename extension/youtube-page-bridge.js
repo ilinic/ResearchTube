@@ -38485,7 +38485,7 @@ ${getNsigProcessorFn(eval_args.n, eval_args.sp, eval_args.sig)}`;
   });
 
   // manifest.json
-  var version2 = "2.11.55";
+  var version2 = "2.11.56";
 
   // youtube-page-bridge.src.js
   (() => {
@@ -38694,6 +38694,64 @@ ${getNsigProcessorFn(eval_args.n, eval_args.sp, eval_args.sig)}`;
     function playerTracks(player) {
       return player?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
     }
+    function normalizeCaptionLanguage(value) {
+      const code = typeof value === "string" ? value.trim().toLowerCase().replace(/_/g, "-") : "";
+      const aliases = { iw: "he", in: "id", ji: "yi" };
+      const [primary, ...rest] = code.split("-");
+      return [aliases[primary] || primary, ...rest].join("-");
+    }
+    function findCaptionLanguage(tracks, language) {
+      const requested = normalizeCaptionLanguage(language);
+      if (!requested) return -1;
+      const codes = tracks.map((track) => normalizeCaptionLanguage(track.languageCode));
+      const exact = codes.indexOf(requested);
+      if (exact !== -1) return exact;
+      const primary = requested.split("-")[0];
+      const bare = codes.indexOf(primary);
+      if (bare !== -1) return bare;
+      return requested === primary ? codes.findIndex((code) => code.startsWith(primary + "-")) : -1;
+    }
+    function originalCaptionLanguage(player, tracks) {
+      const renderer = player?.captions?.playerCaptionsTracklistRenderer;
+      const details = player?.videoDetails;
+      const microformat = player?.microformat?.playerMicroformatRenderer;
+      const markedCaption = tracks.find((track) => track.isOriginal === true || track.isOriginalLanguage === true);
+      const audioTracks = [
+        ...renderer?.audioTracks || [],
+        ...(player?.streamingData?.adaptiveFormats || []).map((format) => format.audioTrack).filter(Boolean)
+      ];
+      const markedAudio = audioTracks.find((track) => track.isOriginal === true || track.audioIsOriginal === true);
+      const audioId = markedAudio?.audioTrackId || markedAudio?.id;
+      const candidates = [
+        details?.originalLanguage,
+        microformat?.originalLanguage,
+        markedCaption?.languageCode,
+        markedAudio?.languageCode,
+        typeof audioId === "string" ? audioId.split(".")[0] : null,
+        details?.defaultAudioLanguage,
+        microformat?.defaultAudioLanguage
+      ];
+      return candidates.find((value) => typeof value === "string" && /^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$/.test(value)) || null;
+    }
+    function selectCaptionTrackIndex(player, tracks, { trackIndex, languageCode } = {}) {
+      const available = () => tracks.map((item, index) => index + ": " + (item.languageCode || "unknown")).join(", ");
+      if (trackIndex !== void 0 && languageCode !== void 0) throw new Error("Specify either trackIndex or languageCode, not both");
+      if (trackIndex !== void 0) {
+        if (!Number.isSafeInteger(trackIndex) || trackIndex < 0 || trackIndex >= tracks.length) {
+          throw new Error("Caption track index " + trackIndex + " is unavailable. Available tracks: " + available());
+        }
+        return trackIndex;
+      }
+      if (languageCode !== void 0) {
+        const match = findCaptionLanguage(tracks, languageCode);
+        if (match < 0) throw new Error("Caption language " + languageCode + " is unavailable. Available tracks: " + available());
+        return match;
+      }
+      const original = findCaptionLanguage(tracks, originalCaptionLanguage(player, tracks));
+      if (original >= 0) return original;
+      const english = findCaptionLanguage(tracks, "en");
+      return english >= 0 ? english : 0;
+    }
     function playerStatus(player) {
       const status = player?.playabilityStatus?.status || "unknown";
       const reason = player?.playabilityStatus?.reason || "no caption tracks";
@@ -38749,7 +38807,7 @@ ${getNsigProcessorFn(eval_args.n, eval_args.sp, eval_args.sig)}`;
       if (!segments.length) throw new Error("YouTube timedtext returned neither JSON3 nor readable XML");
       return segments;
     }
-    async function getTranscriptFromPlayer({ videoId, limit, trackIndex = 0 }) {
+    async function getTranscriptFromPlayer({ videoId, limit, trackIndex, languageCode }) {
       const pageHtml = await getAnonymousWatchHtml(videoId);
       const apiKey = pageHtml.match(/"INNERTUBE_API_KEY":"([^"]+)"/)?.[1];
       if (!apiKey) throw new Error("INNERTUBE_API_KEY was not found in the anonymous YouTube watch page");
@@ -38769,11 +38827,7 @@ ${getNsigProcessorFn(eval_args.n, eval_args.sp, eval_args.sig)}`;
       if (!tracks.length) {
         throw new Error(`No public caption track is available (${playerStatus(player)})`);
       }
-      const selectedTrackIndex = Number(trackIndex);
-      if (!Number.isInteger(selectedTrackIndex) || selectedTrackIndex < 0 || selectedTrackIndex >= tracks.length) {
-        const available = tracks.map((item, index) => `${index}: ${item.languageCode || "unknown"} (${textOf(item.name) || "unnamed"})`).join(", ");
-        throw new Error(`Caption track index ${trackIndex} is unavailable. Available tracks: ${available}`);
-      }
+      const selectedTrackIndex = selectCaptionTrackIndex(player, tracks, { trackIndex, languageCode });
       const track = tracks[selectedTrackIndex];
       if (!track?.baseUrl || !isAllowedTimedTextUrl(track.baseUrl)) {
         throw new Error(`Caption track ${selectedTrackIndex} did not contain a valid YouTube timedtext URL`);

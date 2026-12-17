@@ -34,6 +34,20 @@ const restored=await transcriptContext.getTranscriptFromPlayer({videoId:'abcdefg
 assert.equal(restored.selectedTrack.languageCode,'ru');assert.equal(restored.returned,1);
 assert.equal(restored.segments[0].start,1.25);assert.equal(restored.segments[0].duration,2.5);assert.equal(restored.segments[0].text,'Restored & tested');
 assert.equal(transcriptRequests.length,3);
+const choose=(player,tracks,options)=>transcriptContext.selectCaptionTrackIndex(player,tracks,options);
+const multilingual=[{languageCode:'ar'},{languageCode:'en'},{languageCode:'ru'}];
+assert.equal(choose({},multilingual),1,'Arabic first must not beat English');
+assert.equal(choose({videoDetails:{originalLanguage:'ru'}},multilingual),2);
+assert.equal(choose({videoDetails:{originalLanguage:'fr'}},multilingual),1);
+assert.equal(choose({},multilingual,{trackIndex:0}),0);
+assert.equal(choose({},multilingual,{languageCode:'RU'}),2);
+assert.equal(choose({},[{languageCode:'ar'},{languageCode:'ru'}]),0);
+assert.equal(choose({},[{languageCode:'ar'},{languageCode:'en-US'}]),1);
+assert.equal(choose({streamingData:{adaptiveFormats:[{audioTrack:{id:'fr.4',audioIsOriginal:true}}]}},[{languageCode:'ar'},{languageCode:'en'},{languageCode:'fr'}]),2);
+assert.equal(choose({},[{languageCode:'iw'},{languageCode:'en'}],{languageCode:'he'}),0);
+assert.throws(()=>choose({},multilingual,{languageCode:'fr'}),/unavailable/);
+assert.throws(()=>choose({},multilingual,{trackIndex:0,languageCode:'en'}),/not both/);
+assert.throws(()=>choose({},[{languageCode:'zh-Hans'}],{languageCode:'zh-Hant'}),/unavailable/);
 await assert.rejects(()=>transcriptContext.getTranscriptFromPlayer({videoId:'abcdefghijk',trackIndex:2}),/unavailable/);
 unsafeTrack=true;
 const beforeUnsafe=transcriptRequests.length;
@@ -55,6 +69,16 @@ await assert.rejects(()=>ctx.exportCommentPage({videoId:'abcdefghijk',sort:'newe
 
 // Preserve the original query cache without introducing account-state requests.
 const background=await readFile(new URL('../background.js',import.meta.url),'utf8');
+const selectionContext=vm.createContext({localAgentError:(code,message)=>Object.assign(new Error(message),{code})});
+vm.runInContext(background.slice(background.indexOf('function normalizeTranscriptSelection('),background.indexOf('async function youtubeGetComments(')),selectionContext);
+const normalize=args=>JSON.parse(JSON.stringify(selectionContext.normalizeTranscriptSelection(args)));
+assert.deepEqual(normalize({}),{});
+assert.deepEqual(normalize({trackIndex:0}),{trackIndex:0});
+assert.deepEqual(normalize({languageCode:'PT-BR'}),{languageCode:'pt-br'});
+assert.throws(()=>normalize({trackIndex:0,languageCode:'en'}),{code:'INVALID_ARGUMENT'});
+assert.throws(()=>normalize({trackIndex:-1}),{code:'INVALID_ARGUMENT'});
+assert.throws(()=>normalize({languageCode:'not a language'}),{code:'INVALID_ARGUMENT'});
+assert.throws(()=>normalize({trackIndex:null}),{code:'INVALID_ARGUMENT'});
 let searches=0;
 const cache=vm.createContext({Date,crypto:webcrypto,searchCache:new Map(),searchQueue:Promise.resolve(),searchRequestSequence:0,searchQueueDepth:0,SEARCH_CACHE_TTL_MS:30000,
   runYouTubePageTool:()=>{throw Error('Anonymous cache must not inspect account');},recordSearchDiagnostic(){},searchDiagnosticQuery:v=>v,finishQueuedSearch(){},
@@ -112,6 +136,8 @@ assert.equal(handshake.data.version,manifest.version);assert.equal(handshake.dat
 unsafeTrack=false;
 const liveUpgrade=await send({action:'transcript',videoId:'abcdefghijk',args:{limit:1,trackIndex:1}});
 assert.equal(liveUpgrade.ok,true);assert.equal(liveUpgrade.data.segments[0].text,'Restored & tested');
+const languageUpgrade=await send({action:'transcript',videoId:'abcdefghijk',args:{limit:1,languageCode:'ru'}});
+assert.equal(languageUpgrade.ok,true);assert.equal(languageUpgrade.data.selectedTrack.languageCode,'ru');
 assert.equal(legacyCommands,0,'old session listeners must never receive current commands');
 
 // Worker must upgrade a stale but responsive bridge before productive work,

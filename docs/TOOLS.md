@@ -180,7 +180,7 @@ Built-in MCP descriptions are limited to 600 characters; detailed behavior is do
 | `youtube_get_channel_videos` | Lists public channel videos with optional Shorts/stream filtering and continuation. |
 | `youtube_get_channel_playlists` | Lists public playlists displayed by a channel. |
 | `youtube_get_playlist_videos` | Lists the ordered public catalogue of one playlist. |
-| `youtube_get_transcript` | Returns timestamped text from a selected public caption track. |
+| `youtube_get_transcript` | Returns timestamped public captions; defaults to original language when identifiable, then English, then first available track. Set either languageCode (e.g. ru) or trackIndex explicitly; unavailable selections are errors. |
 | `youtube_get_comments` | Returns bounded public top-level comment threads sorted by top or newest. |
 | `youtube_get_comment_replies` | Returns a selected parent comment and bounded replies. |
 
